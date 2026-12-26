@@ -2,7 +2,7 @@ import { Modal, Notice, Setting, type App, type Plugin } from "obsidian";
 import { COPY, tr } from "./i18n";
 import { createOutboxFromNote } from "./outbox";
 import { FREE_PLATFORMS, platformMeta, type Platform } from "./platforms";
-import { humanTitle, sanitizePublishBody, shapeDraft, weightedLength } from "./publish-body";
+import { humanTitle, normalizeImageLinks, sanitizePublishBody, shapeDraft, weightedLength } from "./publish-body";
 import { loadWorkspace } from "./settings";
 
 /**
@@ -25,11 +25,16 @@ export function previewRows(
   platforms: readonly Platform[] = FREE_PLATFORMS,
 ): PreviewRow[] {
   const title = humanTitle(body, titleHint);
-  const article = sanitizePublishBody(body, title);
+  const article = normalizeImageLinks(sanitizePublishBody(body, title));
   return platforms.map((id) => {
     const meta = platformMeta(id);
     const item = shapeDraft(meta.id, title, article);
-    const chars = meta.limits.weightedBody ? weightedLength([item.title, item.markdown].filter(Boolean).join("\n\n")) : [...item.markdown].length;
+    const body = item.markdown.trimEnd();
+    const rendered = meta.contentKind === "short-post" && !body.startsWith(item.title)
+      ? [item.title, body].filter(Boolean).join("\n\n") : body;
+    // The creator editor omits paragraph separators and counts emoji as UTF-16 units.
+    const chars = id === "xiaohongshu" ? rendered.replace(/[\r\n]/g, "").length
+      : meta.limits.weightedBody ? weightedLength(rendered) : [...rendered].length;
     const limit = meta.limits.body ?? meta.limits.minBody;
     const limitText = limit
       ? meta.limits.weightedBody
@@ -49,7 +54,7 @@ export function previewRows(
 }
 
 function previewSnippet(markdown: string): string {
-  const text = markdown.replace(/\s+/g, " ").trim();
+  const text = markdown.trim();
   return text.length > 180 ? `${text.slice(0, 180)}…` : text;
 }
 
@@ -88,6 +93,7 @@ export class PreviewModal extends Modal {
         section.createEl("p", { text: `⚠️ ${note}` });
       }
       const box = section.createEl("blockquote");
+      box.addClass("gz-preview-copy");
       box.setText(previewSnippet(row.markdown) || tr("（正文为空）", "(Empty body)"));
     }
 

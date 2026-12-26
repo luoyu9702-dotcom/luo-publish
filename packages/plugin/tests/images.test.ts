@@ -212,3 +212,16 @@ it.each(["x","weibo","xiaohongshu","jike"] as const)("sends two wiki images via 
   expect(items[0].images.map((i:any)=>i.name)).toEqual(["a b.png","c.jpg"]);
   expect(items[0].markdown.trim()).toBe("正文");
 });
+
+it("sends a single explicit end-of-article WeChat illustration in a draft only",async()=>{
+ const handle=await startBridge("secret-token");handles.push(handle);
+ const {vault}=fakeVault({"chart.png":{kind:"file",binary:helloBytes}});
+ await writeOutbox(vault,"article","标题\n\n正文\n\n![图解](chart.png)","标题","",{},undefined,["wechat"]);
+ await pushDraft(vault,"article","wechat",{port:handle.port,token:"secret-token"});
+ const r=await fetch("http://127.0.0.1:"+handle.port+"/pending",{headers:{"x-luo-token":"secret-token"}});
+ const item=(await r.json() as {items:{images?:{name:string}[];autoPublish?:boolean;markdown:string;html:string}[]}).items[0]!;
+ expect(item.images?.map(i=>i.name)).toEqual(["chart.png"]);
+ expect(item.autoPublish).not.toBe(true);
+ expect(item.markdown).not.toContain("chart.png");
+ expect(item.html).not.toContain("chart.png");
+});

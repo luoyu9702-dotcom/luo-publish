@@ -300,8 +300,11 @@ export async function pushDraft(
   let images: PushItem["images"];
   const meta = platformMeta(platform);
   if (item.imagePaths && item.imagePaths.length > 0) {
-    if (IMAGE_PLATFORMS.includes(platform)) {
-      const attached = await attachImages(vault, item.imagePaths, await sourceDirsOf(vault, slug, base), meta.maxImages);
+    const wechatFigure=platform==="wechat" && item.imagePaths.length===1 &&
+      /(?:^|\n)\s*!\[[^\]]*\]\([^)\n]+\.(?:png|jpe?g|webp)\)\s*$/i.test(item.markdown);
+    if (IMAGE_PLATFORMS.includes(platform) || wechatFigure) {
+      const attached = await attachImages(vault, item.imagePaths, await sourceDirsOf(vault, slug, base), wechatFigure?1:meta.maxImages);
+      if(wechatFigure && !attached.images.length)throw new Error("公众号配图无法读取，请检查文末本地图片");
       if (attached.notes.length > 0) onNotes?.(attached.notes);
       if (attached.images.length > 0) images = attached.images;
       markdown = dropImageLines(markdown);

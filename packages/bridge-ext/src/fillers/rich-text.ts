@@ -65,6 +65,12 @@ export function fillRichPage(
         if (selectors.freshArticle && found?.matches?.("#ueditor_0.mock-iframe")) {
           found = found.querySelector(".ProseMirror[contenteditable=true]");
         }
+        if (selectors.freshArticle && found) {
+          // The title's backing textarea has zero height after initialization.
+          const rect=found.getBoundingClientRect?.();
+          if (rect && (!rect.width || !rect.height)) continue;
+          if (skip && (found.closest?.(".title-editor-overlay, .title-editor__input") || found.getAttribute?.("data-placeholder")==="请在这里输入标题")) continue;
+        }
         if (found?.tagName === "IFRAME") {
           const body = (found as HTMLIFrameElement).contentDocument?.body;
           if (body?.isContentEditable || body?.ownerDocument.designMode === "on") return body;
@@ -95,6 +101,15 @@ export function fillRichPage(
       return;
     }
 
+    if (selectors.freshArticle && !rich && node.isContentEditable && typeof node.focus==="function" &&
+      typeof ClipboardEvent!=="undefined" && typeof DataTransfer!=="undefined") {
+      node.focus();
+      const transfer=new DataTransfer();
+      transfer.setData("text/plain",text);
+      const event=new ClipboardEvent("paste",{clipboardData:transfer,bubbles:true,cancelable:true});
+      node.dispatchEvent(event);
+      if(event.defaultPrevented || node.textContent?.trim())return;
+    }
     const parent = node.parentElement as { __quill?: typeof node.__quill } | null;
     if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") {
       const inputCtor = typeof HTMLInputElement === "undefined" ? undefined : HTMLInputElement;
@@ -262,10 +277,76 @@ export function fillRichPage(
       articleText(el).length > 0;
     if (occupied(titleEl) || occupied(bodyEl)) return { ok: false, reason: "公众号编辑器已有内容，已停止写入" };
   }
+  if (selectors.freshArticle) (titleEl as HTMLElement).focus?.();
   write(titleEl, payload.title, false);
-  if (selectors.freshArticle) (bodyEl as HTMLElement).focus?.();
+  if (selectors.freshArticle) {
+    (titleEl as HTMLElement).blur?.();
+    (bodyEl as HTMLElement).focus?.();
+  }
   write(bodyEl, payload.markdown, true, payload.html);
   if (!selectors.freshArticle) return { ok: true };
+
+  // Editors may use a 20-unit counter or a 64-character title. Respect the live
+  // counter after blur instead of rewriting a user's title to a guessed length.
+  const titleWarning = (field: Element): string => {
+    if (field.id !== "title" && field.tagName !== "TEXTAREA" && field.tagName !== "INPUT") return "";
+    const text = field.parentElement?.textContent?.trim() ?? "";
+    const match = /(?:^|\s)(\d{1,3})\s*\/\s*(\d{1,3})$/.exec(text);
+    if (!match || !Number(match[2])) return "";
+    if (Number(match[1]) > Number(match[2])) return "标题超出页面限制 " + match[1] + "/" + match[2];
+    return Number(match[1]) === 0 && payload.title ? "标题计数尚未同步" : "";
+  };
+
+  const countIsZero = () => {
+    const el=root.querySelector("#word_count_container .js_word_count");
+    return el != null && /^0+$/.test((el.textContent??"").replace(/[^0-9]/g,""));
+  };
+  const compactText=(value:string)=>value.replace(/[\s\u200b\ufeff]/g,"");
+  const reviewImage=(reason:string):FillResult=>({ok:false,reason:"公众号文末图待核对（"+reason+"），请检查新建文章，勿重复分发"});
+
+  // The last illustration is opt-in via a single local image at the end of the note.
+  // Never edit the cover, open the media library, or repeat the paste on timeout.
+  async function appendFigure(body: HTMLElement, expected: string): Promise<FillResult> {
+    const figure=payload.images?.[0];
+    if(!figure) return {ok:true};
+    const review=reviewImage("等待上传完成超时");
+    try{
+      if(payload.images?.length!==1 || !/^image\/(png|jpeg|webp)$/.test(figure.mime) ||
+        !body.isContentEditable || body.querySelector("img,video,audio") ||
+        typeof DataTransfer==="undefined" || typeof ClipboardEvent==="undefined")return reviewImage("编辑器不支持粘贴或已有图片");
+      const doc=body.ownerDocument;
+      const selection=doc.getSelection();
+      if(!selection || !body.isConnected)return reviewImage("编辑器已切换");
+      body.focus();
+      const range=doc.createRange();
+      range.selectNodeContents(body);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const transfer=new DataTransfer();
+      const bytes=Uint8Array.from(atob(figure.data),ch=>ch.charCodeAt(0));
+      transfer.items.add(new File([bytes],figure.name,{type:figure.mime}));
+      const paste=new ClipboardEvent("paste",{clipboardData:transfer,cancelable:true,bubbles:true});
+      body.dispatchEvent(paste);
+      let observed=false;
+      let ready=0;
+      for(let i=0;i<40;i++){
+        await new Promise(resolve=>self.setTimeout(resolve,350));
+        const target=findFirst(collectRoots(root),selectors.bodySelectors,titleEl);
+        const currentTitle=findFirst(collectRoots(root),selectors.titleSelectors);
+        if(!target || !currentTitle || countIsZero() || compactText(articleText(currentTitle))!==compactText(payload.title) ||
+           !compactText(articleText(target)).includes(expected.slice(0,12)))return reviewImage("编辑器发生变化");
+        if(target.querySelector("img"))observed=true;
+        if(i>=12&&!observed&&!paste.defaultPrevented)return reviewImage("页面未接收图片粘贴");
+        const actual=Array.from(target.querySelectorAll("img")).filter(el=>el.complete&&el.naturalWidth>32&&
+          /^https:\/\//.test(el.currentSrc||el.src));
+        if(actual.length>1)return reviewImage("请核对图片数量");
+        ready=actual.length===1?ready+1:0;
+        if(ready>=3)return {ok:true};
+      }
+    }catch{return reviewImage("页面不支持图片粘贴");}
+    return review;
+  }
 
   // ProseMirror may handle paste asynchronously and replace either node.
   // Only read after this point: retrying the write can duplicate the article.
@@ -292,10 +373,17 @@ export function fillRichPage(
       }
       const actual = compact(articleText(body));
       if (compact(articleText(title)) !== compact(payload.title)) reason = "标题不匹配";
-      else if (expected && !actual) reason = "正文为空";
+      else if (expected && (!actual || countIsZero())) reason = "正文为空或字数仍为零";
       else if (expected && (!actual.includes(start) || !actual.includes(end))) reason = "正文首尾不完整";
       else {
-        if (attempt >= 2 && previous === actual) return { ok: true };
+        if (attempt >= 9 && previous === actual) {
+          const warning = titleWarning(title);
+          if (warning && attempt < 19) continue;
+          const figureResult = await appendFigure(body as HTMLElement, actual);
+          if (!warning) return figureResult;
+          const media = figureResult.ok ? "" : "，文末图待确认";
+          return {ok:false,reason:"公众号"+warning+media+"，请在当前稿调整，勿重复分发"};
+        }
         reason = "正文尚未稳定";
         previous = actual;
         continue;
@@ -330,6 +418,7 @@ export async function injectRich(tabId: number, payload: FillPayload, selectors:
       (platform === "juejin" && page.hostname === "juejin.cn" && page.pathname === "/");
   };
   const login = { ok: false as const, reason: "请先登录" + label + "，再重试分发" };
+  if(platform==="wechat")await new Promise(resolve=>self.setTimeout(resolve,2200));
   const deadline = Date.now() + 20000;
   let last: FillResult = { ok: false, reason: selectors.missingReason };
   do {

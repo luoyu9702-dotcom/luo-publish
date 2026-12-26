@@ -9,8 +9,14 @@ import {
   type Platform,
 } from "./outbox";
 import { FREE_PLATFORMS, PLATFORM_META, isProPlatform, platformMeta } from "./platforms";
-import { humanTitle } from "./publish-body";
+import { humanTitle,normalizeImageLinks } from "./publish-body";
+import { previewRows } from "./preview";
+function imageReferences(markdown:string):string[] {
+  const matches=normalizeImageLinks(markdown).matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g);
+  return [...new Set(Array.from(matches, m=>m[1]??"").filter(p=>p&&!/^(?:[a-z]+:|\/\/)/i.test(p)))];
+}
 import {
+  renderCardSvg,
   rasterizeCardsToPushImages,
   splitMarkdownToCards,
   XHS_CARD_THEMES,
@@ -67,8 +73,13 @@ export class PublishCenterView extends ItemView {
 
   async render(): Promise<void> {
     const { contentEl } = this;
+    const last = contentEl.querySelector<HTMLElement>(".gz-center-scroll");
+    const savedScroll = last?.scrollTop ?? 0;
+    const expanded = new Set(Array.from(last?.querySelectorAll("details[open][data-gz-view]") ?? [], el => el.getAttribute("data-gz-view")));
+    const previousSource = this.selectionSource;
     contentEl.empty();
-    const root = contentEl.createDiv({ cls: "luo-publish-center" });
+    const shell=contentEl.createDiv({cls:"luo-publish-center gz-center-shell"});
+    const root=shell.createDiv({cls:"gz-center-scroll"});
 
     const data = await this.deps.store.loadData();
     const access = resolveAccessFromData(data);
@@ -126,6 +137,7 @@ export class PublishCenterView extends ItemView {
       }
     }
 
+    if(!shell.isConnected)return;
     if (this.selectionSource !== file.path) {
       this.selectionSource = file.path;
       this.selected = new Set(FREE_PLATFORMS.filter(p => !statusMap[p] || statusMap[p] === "generated"));
@@ -142,6 +154,11 @@ export class PublishCenterView extends ItemView {
     toggle.disabled=this.busy;
     toggle.addEventListener("click",()=>{this.selected=new Set(all?[]:enabled.map(m=>m.id));void this.render()});
     const symbols:Record<string,string>={x:"𝕏",xiaohongshu:"红",bilibili:"B",csdn:"C",zhihu:"知",juejin:"掘",wechat:"微",weibo:"博",toutiao:"头",jike:"即"};
+    if (!all && this.selected.size) {
+      const clear=picks.createEl("button",{cls:"gz-link",text:tr("清空","Clear")});
+      clear.disabled=this.busy;
+      clear.addEventListener("click",()=>{this.selected.clear();void this.render()});
+    }
     for (const meta of PLATFORM_META) {
       const locked = meta.tier === "pro" && !hasProPlatforms;
       if (locked) this.selected.delete(meta.id);
@@ -204,10 +221,11 @@ export class PublishCenterView extends ItemView {
 
     // Xiaohongshu 3:4 Card Generator section
     const slides = splitMarkdownToCards(markdown, file.basename);
+    const localRefs = imageReferences(markdown);
     const xhsSection = root.createDiv({ cls: "luo-publish-section" });
     xhsSection.createDiv({
       cls: "luo-publish-section-title",
-      text: tr(`小红书卡片 · 3:4 · ${slides.length} 张`, `Xiaohongshu 3:4 cards (${slides.length} slides)`),
+      text: localRefs.length ? tr("小红书 · 使用笔记配图 " + Math.min(localRefs.length, platformMeta("xiaohongshu").maxImages) + " 张", "Xiaohongshu · note images") : tr(`小红书卡片 · 3:4 · ${slides.length} 张`, `Xiaohongshu 3:4 cards (${slides.length} slides)`),
     });
     const xhsToggleRow = xhsSection.createDiv({ cls: "luo-publish-platform-left" });
     const xhsCb = xhsToggleRow.createEl("input");
@@ -215,6 +233,7 @@ export class PublishCenterView extends ItemView {
     xhsCb.checked = this.autoXhsCards;
     xhsCb.addEventListener("change", () => {
       this.autoXhsCards = xhsCb.checked;
+      void this.render();
     });
     xhsToggleRow.createSpan({
       text: tr("纯文字笔记自动生成配图", "Auto-generate cards when note has no local images"),
@@ -232,8 +251,23 @@ export class PublishCenterView extends ItemView {
     }
     xhsSelect.addEventListener("change", () => {
       this.xhsTheme = xhsSelect.value as XhsCardThemeId;
+      void this.render();
     });
 
+    if(!localRefs.length && this.autoXhsCards && this.selected.has("xiaohongshu")){
+      const gallery=xhsSection.createEl("details",{cls:"gz-layout-preview"});
+      gallery.setAttr("data-gz-view","cards");
+      gallery.createEl("summary",{text:tr("查看卡片与分页","Preview cards")});
+      gallery.addEventListener("toggle",()=>{
+        if(!gallery.open||gallery.childElementCount>1)return;
+        const strip=gallery.createDiv({cls:"gz-card-strip"});
+        for(const page of slides) {
+          const img=strip.createEl("img",{attr:{alt:page.index+"/"+page.total+" "+page.heading}});
+          img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(renderCardSvg(page,this.xhsTheme));
+        }
+        if(slides.some(page=>page.truncated))gallery.createDiv({cls:"luo-publish-error-line",text:tr("已达配图上限，最后一张未完。","Image limit reached. Last slide is incomplete.")});
+      });
+    }
     // WeChat Inline-CSS Theme section
     const wxSection = root.createDiv({ cls: "luo-publish-section" });
     wxSection.createDiv({
@@ -253,6 +287,7 @@ export class PublishCenterView extends ItemView {
     }
     wxSelect.addEventListener("change", () => {
       this.wechatTheme = wxSelect.value as WechatThemeId;
+      void this.render();
     });
     const copyWxBtn = wxSection.createEl("button", {
       text: tr("复制公众号排版 HTML", "Copy styled WeChat HTML"),
@@ -265,8 +300,44 @@ export class PublishCenterView extends ItemView {
       });
     });
 
+    // Match the source and shaping used by pushDraft, including hand-edited outbox files.
+    const previews = root.createDiv({ cls: "gz-views" });
+    for (const platform of this.selected) {
+      if (!["wechat", "xiaohongshu", "x", "weibo"].includes(platform)) continue;
+      const meta = platformMeta(platform);
+      const existing = this.app.vault.getFileByPath(normalizePath(ws.outboxDir + "/" + slug + "/" + platform + ".md"));
+      const fromDraft = existing && platform !== "wechat" ? await this.app.vault.read(existing) : null;
+      const raw = fromDraft ?? markdown;
+      const row = previewRows(raw, file.basename, [platform])[0];
+      if (!row || !previews.isConnected) continue;
+      const detail = previews.createEl("details",{cls:"gz-layout-preview"});
+      detail.setAttr("data-gz-view",platform);
+      const from = fromDraft === null ? "" : tr(" · 已有稿", " · saved draft");
+      const units = meta.limits.body ? " · " + row.chars + "/" + meta.limits.body : "";
+      detail.createEl("summary",{text:meta.label + tr("排版预览", " preview") + from + units});
+      detail.addEventListener("toggle", () => {
+        if (!detail.open || detail.childElementCount > 1) return;
+        for (const note of row.notes) detail.createDiv({cls:"luo-publish-error-line",text:note});
+        if (row.title && !(meta.contentKind==="short-post" && row.markdown.startsWith(row.title))) {
+          detail.createDiv({cls:"gz-draft-heading",text:row.title});
+        }
+        if (platform === "wechat") {
+          const html=renderWechatHtml(markdown,this.wechatTheme,humanTitle(markdown,file.basename));
+          if(localRefs.length)detail.createDiv({cls:"gz-media-caption",text:tr("可附一张文末本地图，其余图片请在后台添加。","One final local image is supported. Add other images in the editor.")});
+          // Only our own escaped inline renderer is accepted here, never arbitrary source HTML.
+          const parsed=new DOMParser().parseFromString(html,"text/html");
+          detail.createDiv({cls:"gz-wx-reading"}).replaceChildren(...Array.from(parsed.body.childNodes));
+        } else {
+          detail.createDiv({cls:"gz-preview-copy",text:row.markdown.trimEnd()});
+          const files = imageReferences(raw);
+          if (files.length) detail.createDiv({cls:"gz-media-caption",text:tr("配图顺序","Image order")+" · "+files.slice(0,meta.maxImages).map(f=>f.split("/").pop()).join(" / ")});
+          if (files.length>meta.maxImages) detail.createDiv({cls:"luo-publish-error-line",text:tr("超出平台图片上限，仅取前 ","Image limit. Only using the first ")+meta.maxImages});
+        }
+      });
+    }
+
     // Action bar
-    const actions = root.createDiv({ cls: "luo-publish-actions gz-dock" });
+    const actions = shell.createDiv({ cls: "luo-publish-actions gz-dock" });
     const chosen = [...this.selected].map(p => currentLocale() === "en" ? platformMeta(p).labelEn : platformMeta(p).label);
     const again = [...this.selected].some(p => ["queued", "filled", "published", "needs_review"].includes(statusMap[p] ?? ""));
     actions.createDiv({ cls: "luo-publish-targets", text: chosen.length
@@ -311,6 +382,12 @@ export class PublishCenterView extends ItemView {
           text: `${isEn ? meta.labelEn : meta.label}：${steps.join("；")}`,
         });
       }
+    }
+    if (previousSource === file.path && shell.isConnected) {
+      for (const el of Array.from(root.querySelectorAll<HTMLDetailsElement>("details[data-gz-view]"))) {
+        if (expanded.has(el.getAttribute("data-gz-view"))) el.open = true;
+      }
+      root.scrollTop=savedScroll;
     }
   }
 

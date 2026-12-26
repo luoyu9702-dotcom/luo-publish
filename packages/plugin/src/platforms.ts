@@ -154,8 +154,8 @@ export const PLATFORM_META: readonly PlatformMeta[] = [
     supportsImages: false,
     maxImages: 0,
     autoPublishable: false,
-    manualSteps: ["上传 2.35:1 封面图", "填写摘要、作者并勾选原创声明", "正文若有本地图需在后台补传"],
-    manualStepsEn: ["Upload 2.35:1 cover image", "Fill summary, author, and originality", "Upload any local images inside WeChat"],
+    manualSteps: ["上传 2.35:1 封面图", "填写摘要、作者并勾选原创声明", "单张文末配图请核对上传结果，其余插图需手动补传"],
+    manualStepsEn: ["Upload 2.35:1 cover image", "Fill summary, author, and originality", "Check the final image and add other illustrations manually"],
   },
   {
     id: "weibo",

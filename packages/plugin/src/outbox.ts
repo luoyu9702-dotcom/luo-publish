@@ -66,7 +66,7 @@ export function buildOutboxWithNotes(
   for (const platform of platforms) {
     const item = shapeDraft(platform, titleOverrides[platform] ?? title, article);
     files[platform] = `${header(platform, slug, item.title)}${item.markdown}`;
-    if (platform === "x" || platform === "jike") {
+    if (platform === "x" || platform === "jike" || platform === "weibo" || platform === "xiaohongshu") {
       const images = article.match(/!\[[^\]]*]\([^)]+\)/g);
       if (images) files[platform] += "\n" + images.join("\n") + "\n";
     }

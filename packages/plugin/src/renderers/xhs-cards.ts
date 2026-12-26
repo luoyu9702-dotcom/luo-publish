@@ -279,6 +279,9 @@ export function splitMarkdownToCards(
     { kind: "cover", heading: title, paragraphs: lead ? [lead] : [], tags },
   ];
   for (const section of sections) {
+    // A trailing tag block after a fence belongs on the cover, not a whole extra page.
+    if (!section.language && section === sections[sections.length-1] &&
+        section.blocks.every(text => text.split(/\s+/).every(tag => tags.includes(tag)))) continue;
     const heading = section.heading || title;
     if (section.language) {
       // Wrap physical rows separately from logical source lines.
@@ -317,7 +320,7 @@ export function splitMarkdownToCards(
       bucket = [];
     };
     for (const block of section.blocks) {
-      const lines = wrapDisplayLines(block, 40);
+      const lines = wrapDisplayLines(block, block.startsWith("• ") ? 36 : 40);
       if (count + lines.length + 1 > 12) flush();
       if (lines.length <= 11) {
         bucket.push(block);
@@ -395,10 +398,10 @@ export function renderCardSvg(
   if (slide.kind === "cover") {
     const titleLines = excerpt(slide.heading, 16, 4);
     const leadLines = slide.paragraphs[0] ? excerpt(slide.paragraphs[0], 28, 4) : [];
-    const titleSize = titleLines.length > 3 ? 84 : 94;
+    const titleSize = titleLines.length > 3 ? 84 : titleLines.length === 1 ? 102 : 96;
     const step = titleSize + 27;
     const height = titleLines.length * step + leadLines.length * 68;
-    let y = Math.round(630 - height / 2 + titleSize);
+    let y = Math.round(627 - height / 2 + titleSize);
     elements.push(`<rect x="96" y="${y - titleSize - 52}" width="154" height="12" rx="6" fill="${theme.accent}"/>`);
     for (const line of titleLines) {
       textAt("title", 92, y, titleSize, theme.text, line, 700);
@@ -418,7 +421,7 @@ export function renderCardSvg(
       x += width + 16;
     }
   } else {
-    const headings = excerpt(slide.heading, 22, 2);
+    const headings = excerpt(slide.heading, 23, 2);
     let y = 246;
     for (const line of headings) {
       textAt("heading", 92, y, 65, theme.text, line, 700);
@@ -435,8 +438,9 @@ export function renderCardSvg(
       elements.push(`<rect x="84" y="${start}" width="912" height="${height}" rx="28" fill="${panel}"/>`);
       textAt("language", 128, start + 68, 32, accent, slide.code.language.slice(0, 22).toUpperCase(), 700);
       elements.push(`<path d="M124 ${start + 102}H956" stroke="#FFFFFF" opacity=".2" stroke-width="2"/>`);
+      elements.push(`<path data-role="code-gutter" d="M167 ${start+133}V${start+height-32}" stroke="${accent}" stroke-width="2" opacity=".33"/>`);
       const longest = Math.max(1, ...slide.paragraphs.map(v => [...v].reduce((w, c) => w + (WIDE_RE.test(c) || c.codePointAt(0)! > 0xffff ? 2 : 1), 0)));
-      const size = Math.min(43, Math.floor(720 / (longest * 0.61)));
+      const size = Math.min(44, Math.floor(706 / (longest * 0.62)));
       const gap = Math.min(80, Math.floor((height - 140) / slide.paragraphs.length));
       y = Math.round(start + 102 + (height - 102 - (slide.paragraphs.length - 1) * gap) / 2 + size * 0.32);
       slide.paragraphs.forEach((line, i) => {
@@ -450,23 +454,28 @@ export function renderCardSvg(
     } else {
       // Fit the whole page first. Short pages get larger type and more leading.
       const layout = (size: number) => {
-        const lines = slide.paragraphs.map(p => balancedLines(p, Math.floor(1440 / size)));
+        const lines = slide.paragraphs.map(p => p.startsWith("• ")
+          ? balancedLines(p.slice(2), Math.floor(1360 / size))
+          : balancedLines(p, Math.floor(1440 / size)));
         const step = Math.round(size * 1.56);
         const gap = Math.round(size * 0.78);
         const height = lines.reduce((n, l) => n + l.length * step + gap, -gap);
         return { size, lines, step, gap, height };
       };
-      let plan = layout(54);
-      for (const size of [50, 46, 42, 39, 36]) {
+      let plan = layout(56);
+      for (const size of [52, 48, 45, 42, 39, 36, 34]) {
         if (plan.height <= space) break;
         plan = layout(size);
       }
       y = top + plan.size + Math.round(Math.max(0, space - plan.height) * 0.38);
-      for (const lines of plan.lines) {
-        for (const [lineIndex, line] of lines.entries()) {
+      for (const [index, lines] of plan.lines.entries()) {
+        const bullet = slide.paragraphs[index]?.startsWith("• ");
+        if (bullet) {
+          elements.push(`<circle data-role="bullet" cx="113" cy="${y - Math.round(plan.size * .36)}" r="9" fill="${theme.accent}"/>`);
+        }
+        for (const line of lines) {
           const tag = line.startsWith("#");
-          const hanging = lineIndex > 0 && lines[0]?.startsWith("• ") ? Math.round(plan.size * 0.72) : 0;
-          textAt("body", 96 + hanging, y, tag ? Math.min(plan.size, 38) : plan.size, tag ? ink : theme.text, line, tag ? 600 : 400);
+          textAt("body", bullet ? 154 : 96, y, tag ? Math.min(plan.size, 37) : plan.size, tag ? ink : theme.text, line, tag ? 600 : 400);
           y += plan.step;
         }
         y += plan.gap;

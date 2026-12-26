@@ -71,3 +71,24 @@ label.luo-publish-platform-left{cursor:pointer;min-height:26px}
 .gz-group-title{font-size:15px;color:var(--gz-ink);font-weight:680;margin:20px 0 6px;border-left:3px solid var(--gz-ink);padding-left:9px}
 .gz-hint{margin:8px 0 10px}
 @media(max-width:600px){.gz-order-modal .setting-item-control,[data-gz-settings] .setting-item-control{width:100%;justify-content:flex-start}}
+
+/* 0.7 · Match the line breaks and card order of the selected destinations. */
+.gz-preview-copy { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-ui-medium); line-height: 1.7; user-select: text; }
+.gz-views:empty {display:none}
+.gz-layout-preview { padding: 10px 0; border-bottom: 1px solid var(--background-modifier-border); }
+.gz-layout-preview > summary { font-size: var(--font-ui-small); cursor:pointer; color:var(--text-muted); font-weight: 600; }
+.gz-layout-preview[open] > summary {color:var(--text-normal); margin-bottom:10px}
+.gz-draft-heading {font-size: var(--font-ui-medium); font-weight: 650; line-height: 1.5; margin:10px 0; overflow-wrap:anywhere;}
+.gz-wx-reading { background:white; color:#222; padding:0 10px; border-radius:8px; max-height:490px; overflow:auto; user-select:text; }
+.gz-media-caption { margin:12px 0 2px; color:var(--text-muted); overflow-wrap:anywhere; font-size:var(--font-ui-smaller); }
+.gz-card-strip { display:flex; gap:8px; margin:10px 0; overflow-x:auto; scroll-snap-type:x proximity; }
+.gz-card-strip img {width:80%; max-width:270px; aspect-ratio:3/4; flex:none; scroll-snap-align:start; border-radius:9px; }
+
+/* Keep the draft action outside the scrolling preview, including short panels. */
+.luo-publish-center.gz-center-shell { display:grid; grid-template-rows:minmax(0,1fr) auto; height:100%; min-height:0; min-width:0; padding:0; gap:0; overflow:hidden; }
+.gz-center-scroll { padding:12px 10px 18px; min-height:0; display:flex; flex-direction:column; gap:14px; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
+.gz-center-scroll > * { flex-shrink:0; }
+.gz-center-shell > .gz-dock { position:static; z-index:auto; margin:0 10px; align-self:end; }
+.gz-center-shell .gz-picks .gz-link + .gz-link{ margin-inline-start:4px; }
+.gz-center-shell .gz-views { min-width:0; }
+.gz-center-shell .gz-checklist { margin-bottom:8px; }

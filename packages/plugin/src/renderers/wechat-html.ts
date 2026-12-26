@@ -75,20 +75,29 @@ function renderInline(
   theme: WechatTheme,
   refs: Array<{ label: string; url: string }>,
 ): string {
-  let out = escapeHtml(raw);
-  // Inline code first so asterisks inside code stay literal
-  out = out.replace(
-    /`([^`]+)`/g,
-    `<code style="padding:2px 6px;border-radius:4px;background:${theme.codeBg};color:${theme.accentColor};font-family:Menlo,Consolas,monospace;font-size:14px;">$1</code>`,
-  );
-  // Links become footnote markers because WeChat strips external anchor clicks
-  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_m, label: string, url: string) => {
-    refs.push({ label, url });
-    return `<span style="color:${theme.accentColor};border-bottom:1px dashed ${theme.accentColor};">${label}</span><sup style="color:${theme.accentColor};font-size:12px;">[${refs.length}]</sup>`;
-  });
-  out = out.replace(/\*\*([^*]+)\*\*/g, `<strong style="color:${theme.textColor};font-weight:700;">$1</strong>`);
-  out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, `$1<em style="color:${theme.mutedColor};">$2</em>`);
-  return out;
+  const emphasis = (value: string) => escapeHtml(value)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong style="color:' + theme.textColor + ';font-weight:700;">$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em style="color:' + theme.mutedColor + ';">$2</em>');
+  // Parse before escaping. Inline code must not generate emphasis or references.
+  let html = "";
+  let cursor = 0;
+  for (const token of raw.matchAll(/\x60([^\x60]+)\x60|!\[([^\]]*)\]\([^)]+\)|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g)) {
+    const index = token.index ?? 0;
+    html += emphasis(raw.slice(cursor, index));
+    if (token[1]) {
+      html += '<code style="padding:2px 5px;border-radius:4px;background:' + theme.quoteBg +
+        ';color:' + theme.accentColor + ';font-family:Menlo,Consolas,monospace;font-size:14px;overflow-wrap:anywhere;">' +
+        escapeHtml(token[1]) + '</code>';
+    } else if (token[3] && token[4]) {
+      const label = token[3], url = token[4];
+      let n = refs.findIndex(ref => ref.url === url);
+      if (n < 0) n = refs.push({label, url}) - 1;
+      html += '<span style="color:' + theme.accentColor + ';border-bottom:1px dashed ' + theme.accentColor +
+        ';">' + emphasis(label) + '</span><sup style="color:' + theme.accentColor + ';font-size:12px;">[' + (n+1) + ']</sup>';
+    }
+    cursor = index + token[0].length;
+  }
+  return html + emphasis(raw.slice(cursor));
 }
 
 const CALLOUT_LABELS: Record<string, { title: string; color: string; bg: string }> = {
@@ -121,12 +130,13 @@ export function renderWechatHtml(markdown: string, themeId: WechatThemeId = "cle
     }
 
     // Fenced code block
-    const fence = /^```(\w*)/.exec(trimmed);
+    const fence = /^(\x60{3,}|~{3,})\s*([\w+#.-]*)/.exec(trimmed);
     if (fence) {
-      const lang = fence[1] || "code";
+      const lang = fence[2] || "code";
+      const close = new RegExp("^" + fence[1]![0] + "{" + fence[1]!.length + ",}$");
       const codeLines: string[] = [];
       i += 1;
-      while (i < lines.length && !/^```/.test((lines[i] ?? "").trim())) {
+      while (i < lines.length && !close.test((lines[i] ?? "").trim())) {
         codeLines.push(lines[i] ?? "");
         i += 1;
       }
@@ -134,8 +144,8 @@ export function renderWechatHtml(markdown: string, themeId: WechatThemeId = "cle
       const codeHtml = escapeHtml(codeLines.join("\n"));
       blocks.push(
         `<section style="margin:18px 0;border-radius:8px;overflow:hidden;background:${theme.codeBg};">` +
-          `<section style="padding:6px 12px;font-size:12px;color:${theme.mutedColor};border-bottom:1px solid rgba(148,163,184,0.2);">${escapeHtml(lang)}</section>` +
-          `<pre style="margin:0;padding:14px;overflow-x:auto;font-family:Menlo,Consolas,monospace;font-size:13px;line-height:1.6;color:${theme.codeText};"><code>${codeHtml}</code></pre>` +
+          `<section style="padding:6px 12px;font-size:12px;color:${theme.codeText};letter-spacing:0.06em;border-bottom:1px solid rgba(148,163,184,0.2);">${escapeHtml(lang)}</section>` +
+          `<pre style="margin:0;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;tab-size:2;font-family:Menlo,Consolas,monospace;font-size:13px;line-height:1.6;color:${theme.codeText};"><code>${codeHtml}</code></pre>` +
           `</section>`,
       );
       continue;
@@ -159,7 +169,7 @@ export function renderWechatHtml(markdown: string, themeId: WechatThemeId = "cle
         );
       } else if (depth === 2) {
         blocks.push(
-          `<h2 style="margin:24px 0 12px;padding-left:12px;border-left:4px solid ${theme.accentColor};font-size:18px;font-weight:700;color:${theme.textColor};line-height:1.4;">${content}</h2>`,
+          `<h2 style="margin:32px 0 14px;padding-left:12px;border-left:4px solid ${theme.accentColor};font-size:19px;font-weight:700;color:${theme.textColor};line-height:1.4;">${content}</h2>`,
         );
       } else {
         blocks.push(
@@ -212,9 +222,9 @@ export function renderWechatHtml(markdown: string, themeId: WechatThemeId = "cle
         i += 1;
       }
       const lis = items
-        .map((it) => `<li style="margin:6px 0;line-height:1.75;">${renderInline(it, theme, refs)}</li>`)
+        .map((it) => `<li style="margin:8px 0;line-height:1.8;">${renderInline(it, theme, refs)}</li>`)
         .join("");
-      blocks.push(`<ul style="margin:14px 0;padding-left:22px;font-size:15px;color:${theme.textColor};">${lis}</ul>`);
+      blocks.push(`<ul style="margin:16px 0;padding-left:24px;font-size:16px;color:${theme.textColor};">${lis}</ul>`);
       continue;
     }
 
@@ -226,9 +236,9 @@ export function renderWechatHtml(markdown: string, themeId: WechatThemeId = "cle
         i += 1;
       }
       const lis = items
-        .map((it) => `<li style="margin:6px 0;line-height:1.75;">${renderInline(it, theme, refs)}</li>`)
+        .map((it) => `<li style="margin:8px 0;line-height:1.8;">${renderInline(it, theme, refs)}</li>`)
         .join("");
-      blocks.push(`<ol style="margin:14px 0;padding-left:22px;font-size:15px;color:${theme.textColor};">${lis}</ol>`);
+      blocks.push(`<ol style="margin:16px 0;padding-left:24px;font-size:16px;color:${theme.textColor};">${lis}</ol>`);
       continue;
     }
 
@@ -240,14 +250,15 @@ export function renderWechatHtml(markdown: string, themeId: WechatThemeId = "cle
     while (
       i < lines.length &&
       (lines[i] ?? "").trim().length > 0 &&
-      !/^(```|#{1,4}\s|>\s?|[-*+]\s|\d+\.\s|(?:-{3,}|\*{3,}|_{3,})$)/.test((lines[i] ?? "").trim())
+      !/^(```|~~~|#{1,4}\s|>\s?|[-*+]\s|\d+\.\s|(?:-{3,}|\*{3,}|_{3,})$)/.test((lines[i] ?? "").trim())
     ) {
       paraLines.push((lines[i] ?? "").trim());
       i += 1;
     }
     const paraHtml = paraLines.map((l) => renderInline(l, theme, refs)).join("<br/>");
+    if (!paraHtml.trim()) continue;
     blocks.push(
-      `<p style="margin:14px 0;font-size:15px;line-height:1.85;letter-spacing:0.02em;color:${theme.textColor};">${paraHtml}</p>`,
+      `<p style="margin:16px 0;font-size:16px;line-height:1.85;overflow-wrap:anywhere;letter-spacing:0.02em;color:${theme.textColor};">${paraHtml}</p>`,
     );
   }
 
@@ -255,7 +266,7 @@ export function renderWechatHtml(markdown: string, themeId: WechatThemeId = "cle
     const refItems = refs
       .map(
         (ref, idx) =>
-          `<p style="margin:4px 0;font-size:13px;line-height:1.6;color:${theme.mutedColor};">[${idx + 1}] ${escapeHtml(ref.label)}: ${escapeHtml(ref.url)}</p>`,
+          `<p style="margin:10px 0;font-size:13px;line-height:1.7;overflow-wrap:anywhere;word-break:break-all;color:${theme.mutedColor};">[${idx + 1}] ${escapeHtml(ref.label)}: ${escapeHtml(ref.url)}</p>`,
       )
       .join("");
     blocks.push(
@@ -264,5 +275,5 @@ export function renderWechatHtml(markdown: string, themeId: WechatThemeId = "cle
     );
   }
 
-  return `<section style="font-family:${theme.fontFamily};color:${theme.textColor};padding:4px 2px;">${blocks.join("")}</section>`;
+  return `<section style="font-family:${theme.fontFamily};color:${theme.textColor};padding:8px 4px;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;">${blocks.join("")}</section>`;
 }

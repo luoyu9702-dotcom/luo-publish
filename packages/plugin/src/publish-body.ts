@@ -98,7 +98,7 @@ function stripLeadingTitle(body: string, title: string): string {
   const chosen = title.trim();
   if (!chosen) return body;
   const escaped = chosen.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return body.replace(new RegExp(`^#{1,6}\\s+${escaped}\\s*\\n+`), "").replace(new RegExp(`^${escaped}\\s*\\n+`), "");
+  return body.replace(new RegExp(`^ {0,3}#{1,6}[ \\t]+${escaped}(?:[ \\t]+#+)?[ \\t]*(?:\\n+|$)`), "").replace(new RegExp(`^${escaped}\\s*\\n+`), "");
 }
 
 /**
@@ -118,8 +118,23 @@ export function humanTitle(markdown: string, fallback: string): string {
   const yamlTitle = yamlScalar(firstFrontmatter(markdown), "title");
   if (yamlTitle && !isSlugLike(yamlTitle)) return yamlTitle;
   const body = sanitizePublishBody(markdown, "");
-  const heading = /^#{1,6}\s+(.+)$/m.exec(body);
-  if (heading?.[1] && !isSlugLike(heading[1].trim())) return heading[1].trim();
+  let section: string | undefined;
+  let fence = "";
+  for (const line of body.split("\n")) {
+    const marker = /^ {0,3}(\x60{3,}|~{3,})/.exec(line)?.[1];
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length && marker === line.trim()) fence = "";
+      continue;
+    }
+    if (fence) continue;
+    const heading = /^ {0,3}(#{1,6})[ \t]+(.+)$/.exec(line);
+    const value = heading?.[2]?.replace(/[ \t]+#+[ \t]*$/, "").trim();
+    if (!value || isSlugLike(value)) continue;
+    if (heading?.[1] === "#") return value;
+    section ??= value;
+  }
+  if (section) return section;
   const hint = fallback.trim();
   if (!hint || isSlugLike(hint)) {
     for (const line of body.split(/\r?\n/)) {
@@ -163,7 +178,7 @@ export function dropImageLines(markdown: string): string {
 
 /** Wide characters (CJK, kana, Hangul, fullwidth) count as 2 units, and HTTP(S) URLs count as 23 units (X t.co). */
 const WIDE_CHAR = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/;
-const URL_TOKEN_RE = /https?:\/\/[^\s)<>]+/gi;
+const URL_TOKEN_RE = /https?:\/\/[^\s)<>，。；：！？、（）【】“”]+/gi;
 export const X_URL_WEIGHT = 23;
 
 type WeightedToken = { raw: string; weight: number };
@@ -178,7 +193,7 @@ function tokenizeWeighted(text: string): WeightedToken[] {
         tokens.push({ raw: ch, weight: WIDE_CHAR.test(ch) || ch.codePointAt(0)! > 0xffff ? 2 : 1 });
       }
     }
-    const url = match[0];
+    const url = match[0].replace(/[.,;:!?]+$/, "");
     tokens.push({ raw: url, weight: X_URL_WEIGHT });
     cursor = start + url.length;
   }
@@ -235,7 +250,7 @@ export function truncateWeighted(text: string, limit: number): { text: string; t
 /** Convert unclosed `#tag` tokens into Weibo's closed `#tag#` syntax. */
 export function formatWeiboHashtags(text: string): string {
   return text.replace(
-    /(^|[\s。，！？；：,.!?;:])#([\p{L}\p{N}_-]{2,24})(#?)/gu,
+    /(^|[\s。，！？；：,.!?;:])#([\p{L}\p{N}_-]{2,24})(#?)(?![\p{L}\p{N}_-])/gu,
     (_m, lead: string, tag: string, close: string) => `${lead}#${tag}${close || "#"}`,
   );
 }
@@ -253,7 +268,7 @@ export function clampTitle(title: string, limit: number): { title: string; clamp
 }
 
 /** X has one plain-text box: drop markdown syntax that would show up literally. */
-function flattenSocialText(markdown: string, bullets = false, keepImages = false): string {
+function flattenSocialText(markdown: string, bullets = false, weibo = false): string {
   const lines: string[] = [];
   let fence = false;
   for (const raw of markdown.split(/\r?\n/)) {
@@ -267,7 +282,7 @@ function flattenSocialText(markdown: string, bullets = false, keepImages = false
       continue;
     }
     if (/^\s*!\[[^\]]*]\([^)]*\)\s*$/.test(line)) {
-      if (keepImages) lines.push(line);
+      // The outbox stores media references separately from the visible caption.
       continue;
     }
     if (/^\s*(\*\*\*|---|___)\s*$/.test(line)) continue;
@@ -278,7 +293,7 @@ function flattenSocialText(markdown: string, bullets = false, keepImages = false
     text = text.replace(/^\s{0,3}\[![\w-]+\][+-]?(?:[ \t]+|$)/, "");
     text = text.replace(/^\s*[-*+]\s+/, bullets ? "• " : "");
     if (!bullets) text = text.replace(/^\s*\d+\.\s+/, "");
-    if (!keepImages) text = text.replace(/!\[([^\]]*)]\([^)]*\)/g, "$1");
+    text = text.replace(/!\[([^\]]*)]\([^)]*\)/g, "$1");
     text = text.replace(/(?<!!)\[([^\]]+)]\(([^)\s]+)\)/g, (_match, label: string, url: string) => {
       const clean = label.trim();
       return clean && clean !== url ? `${clean} ${url}` : url;
@@ -287,6 +302,10 @@ function flattenSocialText(markdown: string, bullets = false, keepImages = false
     text = text.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/__([^_]+)__/g, "$1");
     text = text.replace(/~~([^~]+)~~/g, "$1");
     text = text.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1$2").replace(/(^|[^_])_([^_\n]+)_/g, "$1$2");
+    if (weibo) text = formatWeiboHashtags(text);
+    if (/^(?:#[\p{L}\p{N}_-]+#?[ \t]*)+$/u.test(text.trim())) {
+      text = [...new Set(text.trim().split(/\s+/))].join(" ");
+    }
     lines.push(text);
   }
   return lines
@@ -294,6 +313,36 @@ function flattenSocialText(markdown: string, bullets = false, keepImages = false
     .replace(/\n{3,}/g, "\n\n")
     .replace(/^\n+/, "")
     .replace(/\s+$/, "");
+}
+
+// Keep standalone links and topics intact when an editor needs an excerpt.
+function fitCaption(input: string, limit: number, weighted: boolean) {
+  const length = (s: string) => weighted ? weightedLength(s) : [...s].length;
+  const cut = weighted ? truncateWeighted : truncatePlain;
+  if (length(input) <= limit) return { text: input, truncated: false };
+  const lines = input.split("\n");
+  const footer: string[] = [];
+  while (lines.length) {
+    const last = lines[lines.length - 1]!.trim();
+    if (!last) { lines.pop(); continue; }
+    if (!/^(?:https?:\/\/\S+|(?:#[\p{L}\p{N}_-]+#?[ \t]*)+)$/u.test(last)) break;
+    if (length([last, ...footer].join("\n\n")) + 20 > limit) break;
+    footer.unshift(last);
+    lines.pop();
+  }
+  const suffix = footer.join("\n\n");
+  const space = Math.max(0, limit - (suffix ? length(suffix) + 2 : 0));
+  const main = lines.join("\n").trimEnd();
+  let prefix = cut(main, space).text.trimEnd();
+  if (prefix !== main && !weighted) {
+    const end = Math.max(...["。","！","？","!","?","\n"].map(p => prefix.lastIndexOf(p)));
+    if (end >= prefix.length * 0.55) prefix = prefix.slice(0, end + 1).trimEnd();
+  }
+  if (prefix !== main) {
+    const next = main.slice(prefix.length);
+    if (!/^\s/.test(next)) prefix = prefix.replace(/(?:^|\s)(?:https?:\/\/\S*|#[^\s#]*)$/u, "").trimEnd();
+  }
+  return {text: [prefix, suffix].filter(Boolean).join("\n\n"), truncated: true};
 }
 
 /**
@@ -332,19 +381,14 @@ export function shapeDraft(
         notes.push("X：长文中已略去代码块，请核对摘要");
       }
     } else body = flattened;
-    // Reserve the final topic line before choosing the last complete sentence.
-    const tags = body.match(/(?:^|\n)((?:#[\p{L}\p{N}_-]+[ \t]*)+)$/u)?.[1] ?? "";
-    const reserve = tags && weightedLength(body) > budget && weightedLength(tags) + 24 < budget
-      ? "\n\n" + tags : "";
-    const cut = truncateWeighted(reserve ? body.slice(0, -tags.length).trimEnd() : body, budget - weightedLength(reserve));
-    body = cut.text + reserve;
+    const cut = fitCaption(body, budget, true);
+    body = cut.text;
     if (cut.truncated) {
       notes.push(`${label}：标题加正文超过 ${limits.body} 字（中文按 2 字计），已截断`);
     }
   } else if (platform === "weibo" || platform === "jike") {
     body = flattenSocialText(body, platform === "weibo", platform === "weibo");
     if (platform === "weibo") {
-      body = formatWeiboHashtags(body);
       if (limits.body && [...nextTitle].length > limits.body - 2) {
         nextTitle = truncatePlain(nextTitle, limits.body - 2).text;
         notes.push("微博：标题过长，已截断");
@@ -352,17 +396,17 @@ export function shapeDraft(
     }
     if (limits.body) {
       const available = platform === "weibo" ? Math.max(0, limits.body - [...nextTitle].length - 2) : limits.body;
-      const cut = truncatePlain(body, available);
+      const cut = platform === "weibo" ? fitCaption(body, available, false) : truncatePlain(body, available);
       body = cut.truncated && platform === "weibo" ? cut.text.replace(/(?:^|\s)#[^#\s]*$/u, "").trimEnd() : cut.text;
       if (cut.truncated) notes.push(`${label}：正文超过 ${limits.body} 字，已截断`);
     }
   } else {
     if (platform === "xiaohongshu") {
-      body = flattenSocialText(body, true, true);
+      body = flattenSocialText(body, true);
       if (options.ensureTopic === true && !/(^|\s)#[\p{L}\p{N}]/u.test(body)) body += "\n\n#话题";
     }
     if (limits.body) {
-      const cut = truncatePlain(body, limits.body);
+      const cut = platform === "xiaohongshu" ? fitCaption(body, limits.body, false) : truncatePlain(body, limits.body);
       body = cut.text;
       if (cut.truncated) notes.push(`${label}：正文超过 ${limits.body} 字，已截断`);
     }

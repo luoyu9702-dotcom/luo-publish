@@ -4,6 +4,10 @@
 
 [官网](https://gaozhou-809.pages.dev/) · [60 秒安装演示](https://gaozhou-809.pages.dev/install.mp4) · [安装指南](docs/install.md) · [隐私说明](docs/privacy-policy.md) · [English](README.md)
 
+## 0.7.0 更新
+
+勾选目标平台后，可在发布中心核对排版、字数和配图顺序。公众号适配新版标题框，小红书卡片改进分页、列表和代码行号，微博与 X 改进链接和话题处理。请同时更新浏览器扩展。[查看完整更新和升级方法](CHANGELOG.md)
+
 ## 使用范围
 
 仅支持桌面版 Obsidian。自动填入网页需要 Chrome 或 Edge 配套扩展。也可单独复制草稿和公众号排版 HTML。
@@ -14,7 +18,7 @@
 
 ## 开始使用
 
-下载[完整包](https://gaozhou-809.pages.dev/gaozhou-0.5.3.zip)，按照[步骤](docs/install.md)安装并完成配对。打开[示例笔记](brand/example.md)，点击侧栏帆船图标，先选一个平台尝试。不要公开配对令牌或授权密钥。
+下载[完整包](https://gaozhou-809.pages.dev/gaozhou-0.7.0.zip)，按照[步骤](docs/install.md)安装并完成配对。打开[示例笔记](brand/example.md)，点击侧栏帆船图标，先选一个平台尝试。不要公开配对令牌或授权密钥。
 
 本地草稿桥只监听 127.0.0.1。公测版不默认连接授权服务。自行配置授权服务后，激活与刷新会发送密钥和设备哈希，规则同步使用签名票据。插件不会向授权服务发送笔记或图片。
 

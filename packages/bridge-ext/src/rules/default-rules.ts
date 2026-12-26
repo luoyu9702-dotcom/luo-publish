@@ -45,9 +45,10 @@ export const DEFAULT_SELECTOR_RULES = {
     editorUrl:
       "https://mp.weixin.qq.com/cgi-bin/appmsg?t=media/appmsg_edit_v2&action=edit&isNew=1&type=10&createType=100&lang=zh_CN",
     urlPatterns: ["https://mp.weixin.qq.com/cgi-bin/appmsg*"],
-    titleSelectors: ["textarea#title", "input#title", "#title[contenteditable=true]", "#title", "textarea[name='title']", "input[placeholder*='请在这里输入标题']"],
+    titleSelectors: [".title-editor__input .ProseMirror[contenteditable='true']", ".title-editor-overlay [data-placeholder='请在这里输入标题']", "textarea#title", "input#title", "#title[contenteditable=true]", "#title", "textarea[name='title']", "input[placeholder*='请在这里输入标题']"],
     bodySelectors: [
       "#ueditor_0 .ProseMirror[contenteditable=true]",
+      ".mock-iframe-body .view .ProseMirror[contenteditable=true]",
       ".ProseMirror[contenteditable='true']",
       "#ueditor_0",
       "div.edui-body-container[contenteditable='true']",
