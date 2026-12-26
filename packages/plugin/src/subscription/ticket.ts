@@ -1,6 +1,4 @@
-import { Buffer } from "node:buffer";
-import { createPublicKey, verify } from "node:crypto";
-
+import { verify } from "node:crypto";
 export type SubscriptionPlan = "monthly" | "yearly" | "lifetime";
 
 export type SubscriptionFeature =
@@ -55,12 +53,17 @@ export const SUBSCRIPTION_PUBLIC_KEY_BASE64 =
 
 export const TICKET_PREFIX = "LPPRO2";
 
-function loadPublicKey(base64Der: string) {
-  return createPublicKey({
-    key: Buffer.from(base64Der, "base64"),
-    format: "der",
-    type: "spki",
-  });
+type VerifySignature = (algorithm:null, bytes:Uint8Array, spkiPem:string, signature:Uint8Array)=>boolean;
+const verifier:unknown = verify satisfies VerifySignature;
+function hasVerifier(value:unknown):value is VerifySignature {return typeof value==="function"}
+function checkSignature(bytes:Uint8Array,base64Der:string,signature:Uint8Array): boolean{
+  if(!hasVerifier(verifier)||!/^[A-Za-z0-9+/]+={0,2}$/.test(base64Der))return false;
+  return verifier(null,bytes,"-----BEGIN PUBLIC KEY-----\n"+base64Der+"\n-----END PUBLIC KEY-----",signature);
+}
+function decodeUrl(value:string):Uint8Array {
+  if(!/^[A-Za-z0-9_-]+$/.test(value))throw new Error("Invalid base64url");
+  const binary=atob(value.replace(/-/g,"+").replace(/_/g,"/"));
+  return Uint8Array.from(binary,c=>c.charCodeAt(0));
 }
 
 function isPlan(val: unknown): val is SubscriptionPlan {
@@ -92,21 +95,20 @@ export function verifySubscriptionTicket(
   if (parts.length !== 3 || parts[0] !== TICKET_PREFIX || !parts[1] || !parts[2]) {
     return { status: "invalid_format", reason: "订阅票据格式无效" };
   }
-  let payloadBytes: Buffer;
-  let signatureBytes: Buffer;
+  let payloadBytes: Uint8Array;
+  let signatureBytes: Uint8Array;
   let parsed: unknown;
   try {
-    payloadBytes = Buffer.from(parts[1], "base64url");
-    signatureBytes = Buffer.from(parts[2], "base64url");
-    parsed = JSON.parse(payloadBytes.toString("utf8"));
+    payloadBytes = decodeUrl(parts[1]);
+    signatureBytes = decodeUrl(parts[2]);
+    parsed = JSON.parse(new TextDecoder().decode(payloadBytes));
   } catch {
     return { status: "invalid_format", reason: "订阅票据解析失败" };
   }
 
   let verified = false;
   try {
-    const pub = loadPublicKey(options.publicKeyBase64 ?? SUBSCRIPTION_PUBLIC_KEY_BASE64);
-    verified = verify(null, payloadBytes, pub, signatureBytes);
+    verified = checkSignature(payloadBytes, options.publicKeyBase64 ?? SUBSCRIPTION_PUBLIC_KEY_BASE64, signatureBytes);
   } catch {
     verified = false;
   }
@@ -170,14 +172,13 @@ export function verifySubscriptionTicket(
 }
 
 /** Canonical byte representation signed by the cloud Worker for selector rule bundles. */
-export function canonicalRulePayload(bundle: Pick<SignedRuleBundle, "version" | "updatedAt" | "platforms">): Buffer {
-  return Buffer.from(
+export function canonicalRulePayload(bundle: Pick<SignedRuleBundle, "version" | "updatedAt" | "platforms">): Uint8Array {
+  return new TextEncoder().encode(
     JSON.stringify({
       version: bundle.version,
       updatedAt: bundle.updatedAt,
       platforms: bundle.platforms,
     }),
-    "utf8",
   );
 }
 
@@ -206,9 +207,8 @@ export function verifySignedRuleBundle(
     signature: rec.signature,
   };
   try {
-    const pub = loadPublicKey(publicKeyBase64);
-    const sig = Buffer.from(bundle.signature, "base64url");
-    if (!verify(null, canonicalRulePayload(bundle), pub, sig)) return null;
+    const sig = decodeUrl(bundle.signature);
+    if (!checkSignature(canonicalRulePayload(bundle),publicKeyBase64,sig)) return null;
     return bundle;
   } catch {
     return null;

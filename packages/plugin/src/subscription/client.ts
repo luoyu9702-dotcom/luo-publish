@@ -1,5 +1,3 @@
-import { createHash, randomBytes } from "node:crypto";
-import { hostname, platform as osPlatform } from "node:os";
 import { requestUrl } from "obsidian";
 import type { DataStore } from "../settings";
 import {
@@ -80,16 +78,13 @@ async function writeStoredSubscription(store: DataStore, patch: Partial<StoredSu
   return next;
 }
 
-/** Privacy-preserving device fingerprint (one-way SHA-256 of per-install random salt + OS/host). */
+/** Stable per-install identifier. Preserve identifiers issued by earlier versions. */
 export async function ensureDeviceHash(store: DataStore): Promise<string> {
   const data = asRecord(await store.loadData());
   const stored = readStoredSubscription(data);
   if (stored.deviceId) return stored.deviceId;
-  const salt = randomBytes(16).toString("hex");
-  const hash = createHash("sha256")
-    .update(`${salt}|${osPlatform()}|${hostname()}`)
-    .digest("hex")
-    .slice(0, 32);
+  // An opaque 128-bit installation ID requires neither host name nor OS metadata.
+  const hash = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
   await writeStoredSubscription(store, { deviceId: hash });
   return hash;
 }

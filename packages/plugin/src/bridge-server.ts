@@ -1,8 +1,5 @@
 import { DuplicateDraftError } from "./queue-store";
-import { randomBytes } from "node:crypto";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
-import { Buffer } from "node:buffer";
+import { openServer, type LoopbackAddress, type LoopbackRequest, type LoopbackResponse, type LoopbackServer } from "./desktop-http";
 
 import { ALL_PLATFORMS, type Platform } from "./platforms";
 import type { PushImage } from "./images";
@@ -76,7 +73,7 @@ export type ReportValidation =
   | { ok: false; error: "missing token" | "invalid token" | "unknown platform" | "invalid slug" | "invalid body" };
 
 export function generateToken(): string {
-  return randomBytes(24).toString("hex");
+  return Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2,"0")).join("");
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -249,11 +246,11 @@ function corsHeaders(origin: string | undefined): Record<string, string> {
   };
 }
 
-function sendJson(res: http.ServerResponse, status: number, body: unknown, origin?: string): void {
+function sendJson(res: LoopbackResponse, status: number, body: unknown, origin?: string): void {
   const json = JSON.stringify(body);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": Buffer.byteLength(json),
+    "Content-Length": new TextEncoder().encode(json).byteLength,
     "X-Luo-Protocol": String(BRIDGE_PROTOCOL_VERSION),
     ...corsHeaders(origin),
   });
@@ -272,20 +269,21 @@ function headerValue(value: string | string[] | undefined): string | undefined {
 const DEFAULT_BODY_LIMIT = 1_000_000;
 const PUSH_BODY_LIMIT = 64_000_000;
 
-function readBody(req: http.IncomingMessage, limit = DEFAULT_BODY_LIMIT): Promise<string> {
+function readBody(req: LoopbackRequest, limit = DEFAULT_BODY_LIMIT): Promise<string> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    const decoder = new TextDecoder();
+    const chunks:string[]=[];
     let size = 0;
-    req.on("data", (chunk: Buffer) => {
+    req.on("data", (chunk: Uint8Array) => {
       size += chunk.length;
       if (size > limit) {
         reject(new Error("body too large"));
         req.destroy();
         return;
       }
-      chunks.push(chunk);
+      chunks.push(decoder.decode(chunk,{stream:true}));
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => resolve(chunks.join("")+decoder.decode()));
     req.on("error", reject);
   });
 }
@@ -298,7 +296,7 @@ type BridgeState = {
   getRules?: () => unknown;
 };
 
-async function handle(req: http.IncomingMessage, res: http.ServerResponse, state: BridgeState): Promise<void> {
+async function handle(req: LoopbackRequest, res: LoopbackResponse, state: BridgeState): Promise<void> {
   const origin = headerValue(req.headers.origin);
   if (!isAllowedOrigin(origin)) {
     sendJson(res, 403, { ok: false, error: "forbidden origin" });
@@ -404,7 +402,7 @@ function portCandidates(preferredPort: number | undefined): number[] {
   return list;
 }
 
-function listenOnce(server: http.Server, port: number): Promise<AddressInfo> {
+function listenOnce(server: LoopbackServer, port: number): Promise<LoopbackAddress> {
   return new Promise((resolve, reject) => {
     const onError = (err: Error) => {
       server.removeListener("listening", onListening);
@@ -442,7 +440,7 @@ export async function startBridge(
     getRules: options.getRules,
   };
   const createHttpServer = () =>
-    http.createServer((req, res) => {
+    openServer((req, res) => {
       void handle(req, res, state).catch(() => {
         if (!res.headersSent) sendJson(res, 500, { ok: false, error: "bridge error" });
       });
