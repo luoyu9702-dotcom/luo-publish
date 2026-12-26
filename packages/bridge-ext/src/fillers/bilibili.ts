@@ -83,7 +83,7 @@ export function applyBilibiliDraft(payload: FillPayload, root: ParentNode = docu
       parent?.__quill ??
       (typeof node.closest === "function" ? (node.closest(".ql-container") as { __quill?: typeof node.__quill } | null)?.__quill : undefined);
     if (rich && node.tagName !== "INPUT" && node.tagName !== "TEXTAREA" && node.tagName !== "PRE") {
-      const html = paragraphHtml(text);
+      const html = payload.html && payload.html.trim().length > 0 ? payload.html : paragraphHtml(text);
       if (quill?.clipboard?.dangerouslyPasteHTML) {
         quill.setText?.("");
         quill.clipboard.dangerouslyPasteHTML(html);

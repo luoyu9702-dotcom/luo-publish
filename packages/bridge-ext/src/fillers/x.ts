@@ -31,11 +31,16 @@ type EditorTabs = {
  * Write the post text. This function is injected into the page,
  * so it must not call other module functions and must not click Post.
  */
-export function applyXDraft(payload: FillPayload, root: ParentNode = document): FillResult {
+export function applyXDraft(payload: FillPayload, root: ParentNode = document): FillResult | Promise<FillResult> {
   const selectors = ['[data-testid="tweetTextarea_0"]', 'div[role="textbox"]'];
+  const dialog = root.querySelector('[role="dialog"]');
+  if (payload.images?.length && typeof location !== "undefined" && location.pathname.startsWith("/compose/") && !dialog) {
+    return { ok: false, reason: "等待 X 发帖弹窗" };
+  }
+  const scope = dialog ?? root;
   let box: Element | null = null;
   for (const selector of selectors) {
-    box = root.querySelector(selector);
+    box = scope.querySelector(selector);
     if (box) break;
   }
   if (!box) return { ok: false, reason: "未找到 X 发帖输入框" };
@@ -45,6 +50,25 @@ export function applyXDraft(payload: FillPayload, root: ParentNode = document): 
   const text = heading.length === 0 || body.trimStart().startsWith(heading) ? body : `${heading}\n\n${body}`;
 
   const node = box as HTMLElement & { value?: string };
+  if ((node.value || node.innerText || "").trim()) return { ok: false, reason: "X 编辑器已有内容，已停止写入" };
+  if (node.isContentEditable && typeof node.focus === "function" && typeof DataTransfer !== "undefined") {
+    const pasteOnce = async (): Promise<FillResult> => {
+      node.focus();
+      const data = new DataTransfer();
+      data.setData("text/plain", text.trimEnd());
+      node.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+      const normalize = (s: string) => s.replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim();
+      for (let i = 0; i < 10; i++) {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        const current = scope.querySelector<HTMLElement>(selectors[0]!) ?? node;
+        const value = current.innerText ?? "";
+        if (i >= 2 && normalize(value) === normalize(text) &&
+            (!text.trim().includes("\n") || value.trim().includes("\n"))) return { ok: true };
+      }
+      return { ok: false, reason: "X 内容或换行读回异常，请核对编辑器，勿重复分发" };
+    };
+    return pasteOnce();
+  }
   const paragraphHtml = (value: string): string => {
     const normalized = value.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
     const blocks = normalized ? normalized.split(/\n{2,}/) : [""];

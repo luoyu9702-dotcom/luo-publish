@@ -1,15 +1,21 @@
-import { existsSync, readFileSync } from "fs";
-import path from "path";
-import { planIngest, type Domain } from "./ingest";
+import { normalizePath, type TFile, type Vault } from "obsidian";
+import { planIngest } from "./ingest";
+import { DEFAULT_DOMAINS, DEFAULT_RAW_SOURCES_DIR, DEFAULT_WIKI_DIR, sanitizeVaultDir } from "./settings";
 
-const DOMAINS: readonly Domain[] = [
+const FALLBACK_DOMAIN_IDS: readonly string[] = [
+  ...DEFAULT_DOMAINS.map((d) => d.id),
   "ai-tools",
   "ai-agents",
   "quant",
   "overseas-accounts",
   "digital-human",
-  "inbox",
 ];
+
+export type IngestLookupOptions = {
+  rawSourcesDir?: string;
+  wikiDir?: string;
+  domains?: readonly string[];
+};
 
 function noteBase(notePath: string): string {
   return notePath.split(/[/\\]/).pop()?.replace(/\.md$/i, "") ?? "";
@@ -28,37 +34,46 @@ function rawPathFromWiki(markdown: string): string | null {
   }
 }
 
-/** Vault-relative raw path that stays inside raw/sources. */
-function existingRaw(vaultRoot: string, rel: string): string | null {
-  const normalized = rel.replace(/\\/g, "/").replace(/^\.?\//, "");
-  if (!normalized.startsWith("raw/sources/") || normalized.split("/").includes("..")) return null;
-  const root = path.resolve(vaultRoot);
-  const abs = path.resolve(root, normalized);
-  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
-  return existsSync(abs) ? normalized : null;
+/** Vault-relative raw path that stays inside the configured rawSourcesDir. */
+function existingRaw(vault: Vault, rel: string, rawBase: string): string | null {
+  if (rel.split(/[/\\]/).includes("..")) return null;
+  const normalized = normalizePath(rel);
+  if (!normalized.startsWith(`${rawBase}/`)) return null;
+  return vault.getAbstractFileByPath(normalized) ? normalized : null;
 }
 
 /**
  * Vault-relative raw path when this note was already ingested, otherwise null.
- * Prefers `raw_path` in `wiki/sources/<basename>.md`, then a copy under `raw/sources/<domain>/`.
+ * Uses Obsidian's Vault API and respects custom raw/wiki directories.
  */
-export function findIngestedRawPath(vaultRoot: string, notePath: string): string | null {
+export async function findIngestedRawPath(
+  vault: Vault,
+  notePath: string,
+  options: IngestLookupOptions = {},
+): Promise<string | null> {
   const base = noteBase(notePath);
   if (!base || base === "." || base === "..") return null;
-  const wiki = path.join(vaultRoot, "wiki", "sources", `${base}.md`);
-  if (existsSync(wiki)) {
+  const rawBase = sanitizeVaultDir(options.rawSourcesDir, DEFAULT_RAW_SOURCES_DIR);
+  const wikiBase = sanitizeVaultDir(options.wikiDir, DEFAULT_WIKI_DIR);
+
+  const wikiPath = normalizePath(`${wikiBase}/sources/${base}.md`);
+  const wikiFile = vault.getAbstractFileByPath(wikiPath);
+  if (wikiFile) {
     try {
-      const linked = rawPathFromWiki(readFileSync(wiki, "utf8"));
+      const linked = rawPathFromWiki(await vault.read(wikiFile as TFile));
       if (linked) {
-        const found = existingRaw(vaultRoot, linked);
+        const found = existingRaw(vault, linked, rawBase);
         if (found) return found;
       }
     } catch {
       // Unreadable wiki stub. Fall through to the raw copies.
     }
   }
-  for (const domain of DOMAINS) {
-    const found = existingRaw(vaultRoot, planIngest(vaultRoot, `${base}.md`, domain).rawDest);
+
+  const domainIds = options.domains && options.domains.length > 0 ? options.domains : FALLBACK_DOMAIN_IDS;
+  for (const domain of domainIds) {
+    const planned = planIngest("", `${base}.md`, domain, { rawSourcesDir: rawBase, wikiDir: wikiBase });
+    const found = existingRaw(vault, planned.rawDest, rawBase);
     if (found) return found;
   }
   return null;

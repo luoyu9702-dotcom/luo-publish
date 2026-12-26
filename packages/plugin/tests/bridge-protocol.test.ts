@@ -50,7 +50,7 @@ describe("push validation", () => {
       validatePush({
         tokenHeader: "secret-token",
         expectedToken: "secret-token",
-        body: { platform: "weibo", title: "t", markdown: "m" },
+        body: { platform: "unknown-net", title: "t", markdown: "m" },
       }),
     ).toEqual({ ok: false, error: "unknown platform" });
   });
@@ -112,7 +112,7 @@ describe("report validation", () => {
       validateReport({ tokenHeader: "secret-token", expectedToken: "secret-token", body: { ...base, slug: "a/b" } }),
     ).toEqual({ ok: false, error: "invalid slug" });
     expect(
-      validateReport({ tokenHeader: "secret-token", expectedToken: "secret-token", body: { ...base, platform: "weibo" } }),
+      validateReport({ tokenHeader: "secret-token", expectedToken: "secret-token", body: { ...base, platform: "unknown-net" } }),
     ).toEqual({ ok: false, error: "unknown platform" });
     expect(
       validateReport({ tokenHeader: "secret-token", expectedToken: "secret-token", body: { ...base, stage: "nope" } }),
@@ -146,7 +146,7 @@ describe("bridge http", () => {
     const unknown = await post(
       handle.port,
       "/push",
-      { platform: "weibo", title: "t", markdown: "m" },
+      { platform: "unknown-net", title: "t", markdown: "m" },
       "secret-token",
     );
     expect(unknown.status).toBe(400);
@@ -156,7 +156,7 @@ describe("bridge http", () => {
     expect(paired.json).toEqual({ ok: false, error: "missing token" });
 
     const okPair = await post(handle.port, "/pair", { token: "secret-token" });
-    expect(okPair.json).toEqual({ ok: true, port: handle.port });
+    expect(okPair.json).toEqual({ ok: true, port: handle.port, protocolVersion: 1 });
 
     const pushed = await post(
       handle.port,
@@ -248,4 +248,75 @@ describe("plugin token", () => {
     expect(next).not.toBe(token);
     expect(saved).toEqual({ kept: true, bridgeToken: next });
   });
+
+  it("migrates a legacy data.json token into SecretStorage when available", async () => {
+    let saved: Record<string, unknown> = { kept: true, bridgeToken: "legacy-token-123" };
+    const secrets = new Map<string, string>();
+    const store = {
+      async loadData() {
+        return saved;
+      },
+      async saveData(data: unknown) {
+        saved = data as Record<string, unknown>;
+      },
+      secretStorage: {
+        getSecret: (id: string) => secrets.get(id) ?? null,
+        setSecret: (id: string, val: string) => {
+          secrets.set(id, val);
+        },
+      },
+    };
+    expect(await ensureBridgeToken(store)).toBe("legacy-token-123");
+    expect(secrets.get("luo-publish-bridge-token")).toBe("legacy-token-123");
+    expect(saved).toEqual({ kept: true });
+
+    const rotated = await regenerateBridgeToken(store);
+    expect(rotated).not.toBe("legacy-token-123");
+    expect(secrets.get("luo-publish-bridge-token")).toBe(rotated);
+    expect(saved).toEqual({ kept: true });
+  });
+});
+
+describe("bridge origin guard", () => {
+  it("echoes extension origins and blocks web origins with 403", async () => {
+    const handle = await startBridge("secret-token");
+    handles.push(handle);
+
+    const extOrigin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+    const extRes = await fetch(`http://127.0.0.1:${handle.port}/pending`, {
+      headers: { Origin: extOrigin, "X-Luo-Token": "secret-token" },
+    });
+    expect(extRes.status).toBe(200);
+    expect(extRes.headers.get("access-control-allow-origin")).toBe(extOrigin);
+
+    const webRes = await fetch(`http://127.0.0.1:${handle.port}/pending`, {
+      headers: { Origin: "https://evil.example", "X-Luo-Token": "secret-token" },
+    });
+    expect(webRes.status).toBe(403);
+    expect(webRes.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("falls back to the next free port when preferredPort is already bound", async () => {
+    const first = await startBridge("token-a");
+    handles.push(first);
+
+    const second = await startBridge("token-b", undefined, { preferredPort: first.port });
+    handles.push(second);
+    expect(second.port).not.toBe(first.port);
+    expect(second.port).toBeGreaterThanOrEqual(first.port + 1);
+  });
+});
+
+it("isolates two local bridges and rejects duplicate drafts before draining", async () => {
+  const a = await startBridge("a");
+  handles.push(a);
+  const b = await startBridge("b", undefined, {preferredPort:a.port});
+  handles.push(b);
+  const item = { platform:"x", slug:"duplicate", title:"A", markdown:"hello" };
+  expect((await post(a.port,"/push",item,"a")).status).toBe(200);
+  expect((await post(a.port,"/push",item,"a")).status).toBe(409);
+  expect((await post(b.port,"/push",{...item,title:"B"},"b")).status).toBe(200);
+  expect((await pending(b.port,"a")).status).toBe(401);
+  expect((await pending(a.port,"a")).json.items).toMatchObject([{title:"A"}]);
+  expect((await pending(b.port,"b")).json.items).toMatchObject([{title:"B"}]);
 });

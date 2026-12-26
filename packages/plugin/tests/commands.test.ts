@@ -47,17 +47,11 @@ function fakeVault(initial: Record<string, Stored> = {}) {
 }
 
 describe("domain picker", () => {
-  it("offers the domains and filters by Chinese label or slug", () => {
-    expect(suggestDomains("")).toEqual([
-      "ai-tools",
-      "ai-agents",
-      "quant",
-      "overseas-accounts",
-      "digital-human",
-      "inbox",
-    ]);
+  it("offers the default domains and filters by Chinese label or slug", () => {
+    expect(suggestDomains("")).toEqual(["tech", "notes", "essay", "inbox"]);
     expect(suggestDomains("收件")).toEqual(["inbox"]);
-    expect(suggestDomains("quant")).toEqual(["quant"]);
+    expect(suggestDomains("tech")).toEqual(["tech"]);
+    expect(suggestDomains("AI", [{ id: "ai-tools", label: "AI 工具" }])).toEqual(["ai-tools"]);
   });
 });
 
@@ -104,7 +98,7 @@ ingested: "2026-10-24"
       text: "## [2026-10-24 00:30 Asia/Shanghai] ingest | foo\n",
     });
     expect(files.get("wiki/index.md")).toMatchObject({
-      text: "## inbox\n\n- [foo](wiki/sources/foo.md)\n",
+      text: "## inbox\n\n- [foo](sources/foo.md)\n",
     });
   });
 

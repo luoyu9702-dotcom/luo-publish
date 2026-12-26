@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <title>Luo Publish</title>
+    <title>稿舟</title>
     <style>
       body {
         width: 320px;
@@ -59,14 +59,21 @@
         background: #f3f3f3;
         white-space: pre-wrap;
       }
-    </style>
+    body{box-sizing:border-box;width:362px;background:#f5faf8;color:#13383a;padding:18px 20px;font-family:"Microsoft YaHei",system-ui,sans-serif}
+h1{display:flex;align-items:center;gap:10px;font-size:18px}small{font-size:12px;color:#507774;margin-left:auto}
+input,button{border-radius:8px;border:1px solid #c5dbd5;font:inherit;padding:8px 11px}
+input:focus-visible,button:focus-visible{outline:2px solid #087d75;outline-offset:2px}
+button{cursor:pointer;background:white;color:#005f57;font-weight:600}#pull{background:#006e62;color:white;border-color:#006e62}
+#status{padding:8px 12px;background:#e0f4ed;border-radius:9px;overflow-wrap:anywhere}
+ul{padding:0;list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:5px}li{font-size:12px;padding:6px 7px;border-radius:5px;background:#fff;overflow-wrap:anywhere;margin:0}pre{border-radius:9px;line-height:1.65;background:#e6f1ef;color:#325957;font-size:12px;font-family:inherit;overflow-wrap:anywhere}
+</style>
   </head>
   <body>
-    <h1>Luo Publish</h1>
+    <h1><img src="icons/icon48.png" alt="" width="34" height="34">稿舟 Bridge <small id="version"></small></h1>
     <p id="status">未配对</p>
     <label>
-      桥地址
-      <input id="base" placeholder="http://127.0.0.1:端口" autocomplete="off" />
+      桥地址（默认 27125，支持自动探测）
+      <input id="base" value="http://127.0.0.1:27125" placeholder="http://127.0.0.1:27125" autocomplete="off" />
     </label>
     <label>
       配对令牌
@@ -80,6 +87,12 @@
       <li id="fill-bilibili">B站专栏：尚未填写</li>
       <li id="fill-xiaohongshu">小红书：尚未填写</li>
       <li id="fill-csdn">CSDN：尚未填写</li>
+      <li id="fill-zhihu">知乎：尚未填写</li>
+      <li id="fill-juejin">掘金：尚未填写</li>
+      <li id="fill-wechat">微信公众号：尚未填写</li>
+      <li id="fill-weibo">微博：尚未填写</li>
+      <li id="fill-toutiao">今日头条：尚未填写</li>
+      <li id="fill-jike">即刻：尚未填写</li>
     </ul>
     <pre id="result">尚无拉取结果。已支持的平台会打开编辑器并填入标题和正文；只有在插件里为该平台打开了「自动发布」，才会接着点击发布。</pre>
     <script src="popup.js"></script>

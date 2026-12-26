@@ -1,38 +1,47 @@
-# luo-publish
+# 稿舟 / Gaozhou
 
-Desktop-only Obsidian plugin that ingests notes into a local vault and fills platform draft editors. It never calls an LLM. Auto-publish is supported but **off by default** and must be turned on per platform in the plugin settings.
+Turn a Markdown note into platform-specific drafts in Obsidian Desktop. Generate 3:4 Xiaohongshu cards, prepare styled WeChat articles, and fill browser editors for review.
 
-Commands: **Luo Publish: Ping**, **Luo Publish: 入库当前笔记**, **Luo Publish: 创建分发任务**, **Luo Publish: 推送到浏览器草稿**, **Luo Publish: 标记已发布**, **Luo Publish: 复制并打开创作页**, **Luo Publish: 复制配对令牌**, **Luo Publish: 重新生成配对令牌**, **Luo Publish: 一键分发**, **Luo Publish: 查看分发状态**, and **Luo Publish: 一键发布**. Ingest copies the active note into `raw/sources/<domain>/`. 创建分发任务 writes `raw/outbox/<slug>/` drafts. 推送到浏览器草稿 posts one platform draft to the local bridge and marks that platform `filled`. If that post fails, the plugin copies the draft and opens the platform editor. 复制并打开创作页 does the same copy-and-open on purpose. 标记已发布 sets it to `published`. 一键分发 pushes all four platforms at once. 一键发布 does the same, then has the extension click 发布 on the platforms you opted in (a confirm modal lists which platforms auto-publish and which only fill). 查看分发状态 shows the current per-platform state of one task. Windows install steps and the manual checklist are in [docs/install.md](docs/install.md). On load the plugin listens on `127.0.0.1` only and stores a pairing token in `data.json`. The Chrome/Edge extension pairs with that bridge, pulls `/pending`, fills X, 小红书, B站专栏, and CSDN editor drafts, uploads images on X and 小红书 (first 4, ≤5MB each), and reports the fill/publish outcome back to `POST /report`, which updates `status.json`. The extension only clicks 发布 when the platform was pushed with auto-publish on.
+[中文说明](README.zh-CN.md) · [Install and watch the demo](https://gaozhou-809.pages.dev/#install) · [Privacy](docs/privacy-policy.md) · [Release files](https://github.com/luoyu9702-dotcom/luo-publish/releases/tag/0.5.1)
 
-## Requirements
+![Gaozhou desktop setup and example cards](brand/guide.jpg)
 
-- Node.js 20+
-- pnpm 10
+## Quick start
 
-## Build
+1. Install the desktop plugin. For manual installation, extract the [complete package](https://gaozhou-809.pages.dev/gaozhou-0.5.1.zip). Copy the entire `luo-publish` folder into the plugins folder of your vault's configuration directory, usually `.obsidian/plugins/`. Enable 稿舟 under **Settings → Community plugins**. Existing users keep their plugin ID and folder.
+2. Install the companion **稿舟 Bridge** extension. In Chrome or Edge, open the extensions page, enable Developer mode and choose **Load unpacked**. Select the extracted `bridge` folder and keep it in place. If you installed the Obsidian plugin separately, get the [extension only](https://gaozhou-809.pages.dev/gaozhou-bridge-0.5.1.zip).
+3. Click the plugin address in the Obsidian status bar to copy the pairing token. Paste it into the extension and pair with the current vault. Sign in to your target sites in the same browser profile.
+4. Open a note, click the sailboat icon, select one platform and fill the draft. Check all text and images before publishing. Try [this example](brand/example.md).
 
-```bash
-pnpm install
+The extension is required for browser filling. You can still copy a draft or export styled WeChat HTML without the extension. The plugin also includes an optional local archive workflow.
+
+## Platforms and Optional Payments
+
+- Free without a developer account or license key — X, Xiaohongshu, Bilibili, CSDN, Zhihu and Juejin. Includes basic cards, HTML export and draft preview.
+- Optional Pro features — WeChat Official Accounts, Weibo, Toutiao and Jike filling plus additional themes. These features are intended for paid licensing. The public beta includes a one-time opt-in seven-day local trial. There is no live checkout or automatic renewal in this release. After the trial, local notes and drafts remain available.
+- You need accounts on the platforms you use. Web editors can change and may require manual upload, login or confirmation. This project is independent of Obsidian and the supported publishing platforms.
+
+## Permissions and data
+
+- **Desktop Only.** Uses Node.js and Electron for loopback HTTP, file IO, cryptography, clipboard and opening the browser. No mobile support.
+- **Network use.** An authenticated local bridge listens on `127.0.0.1`, usually port 27125 with fallback ports. The extension contacts that bridge and the sites you select. On distribution, the selected content and attachments enter those platforms' editors, which may save drafts automatically. No notes are sent to a developer server.
+- **Optional services.** No default subscription endpoint is configured. Self-hosted activation and refresh send a license key and device hash to the endpoint you set. Rule synchronization uses a signed token. The public client contains no payment service or credentials. A self-hosted deployment needs a matching verification key at build time. The product website on Cloudflare Pages and GitHub are opened only on request.
+- **File access.** The plugin reads notes and local attachments and writes drafts and status files inside your vault. It stores a temporary `push-queue.json` in the plugin data folder, local settings and a pairing secret. It does not require access to files outside the vault. The browser loads its extension from the directory you choose.
+- **Auto-publish** is disabled by default. For supported platforms it requires explicit setup and a confirmation step. Publishing can be irreversible.
+- No client telemetry. See the [privacy notice](docs/privacy-policy.md) for storage details. Never share pairing tokens or licensing credentials in issues.
+
+## Build the clients
+
+Use Node.js 22 and pnpm 10. From the repository root run:
+
+```sh
+pnpm install --frozen-lockfile
 pnpm build:plugin
 pnpm build:ext
 ```
 
-esbuild writes `packages/plugin/main.js` next to `packages/plugin/manifest.json`. `pnpm build:ext` writes an unpacked MV3 extension to `packages/bridge-ext/dist`. `pnpm test` runs the plugin and extension tests. Copies of both builds are under `artifacts/`.
+The desktop bundle is `packages/plugin/main.js`. Use it with the root `manifest.json` and `packages/plugin/styles.css`. The browser extension is built under `packages/bridge-ext/dist/`. The client ID stays `luo-publish` for compatibility.
 
-Load the extension in Chrome or Edge: Extensions → enable developer mode → Load unpacked → `packages/bridge-ext/dist` (or `artifacts/luo-publish-bridge/dist`). In the popup, enter `http://127.0.0.1:<port>` and the pairing token, then press **配对**. **拉取并填入** calls `GET /pending` and fills the matching editors. The popup also polls every 2 seconds while it is open and paired. Draft bodies drop YAML frontmatter and ingest properties before fill. An `x` item opens `https://x.com/compose/post`, a `bilibili` item opens `https://member.bilibili.com/york/read-editor`, a `xiaohongshu` item opens `https://creator.xiaohongshu.com/publish/publish?from=menu&target=image`, and a `csdn` item opens `https://mp.csdn.net/mp_blog/creation/editor`. Each fill writes the draft and stops there; a publish click happens only for items pushed with `autoPublish`. The popup lists the last result per platform (fill and publish stages). 小红书图文编辑区在选图之前通常不存在，这时返回未找到。
+## License
 
-## Load in Obsidian
-
-Copy `main.js` and `manifest.json` into the vault plugin folder, then reload plugins and run **Luo Publish: 入库当前笔记**. `packages/plugin/main.js` is a build output and is not committed.
-
-Windows vault:
-
-```powershell
-pnpm install
-pnpm build:plugin
-$dest = "你的库路径\.obsidian\plugins\luo-publish"
-New-Item -ItemType Directory -Force -Path $dest | Out-Null
-Copy-Item -Force packages\plugin\main.js "$dest\main.js"
-Copy-Item -Force packages\plugin\manifest.json "$dest\manifest.json"
-# or, without rebuilding: artifacts\luo-publish-plugin\main.js and manifest.json
-```
+[MIT](LICENSE). Report problems on [GitHub Issues](https://github.com/luoyu9702-dotcom/luo-publish/issues).

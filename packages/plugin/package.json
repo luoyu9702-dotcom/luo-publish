@@ -1,8 +1,8 @@
 {
   "name": "@luo/publish-plugin",
-  "version": "0.2.0",
+  "version": "0.5.1",
   "private": true,
-  "description": "本地知识库入库 + 多平台填草稿（自动发布默认关闭）",
+  "description": "Prepare platform drafts, cards and themed articles with the companion desktop extension.",
   "main": "main.js",
   "type": "module",
   "scripts": {

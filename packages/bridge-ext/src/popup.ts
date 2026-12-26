@@ -1,5 +1,11 @@
 import { PLATFORM_ROWS, fillStatusText, isLastFills, type LastFillRecord } from "./last-fills";
-import { isPairingState, type PairingState, type PendingResult } from "./pairing";
+import { DEFAULT_BRIDGE_BASE, isPairingState, type PairingState, type PendingResult } from "./pairing";
+
+const version = document.querySelector("#version");
+if (version) {
+  const manifest = chrome.runtime.getManifest();
+  version.textContent = "v" + (manifest.version_name ?? manifest.version);
+}
 
 let paired = false;
 
@@ -41,7 +47,6 @@ async function send<T>(message: unknown): Promise<T> {
 
 async function pull(fromButton: boolean): Promise<void> {
   const result = await send<PendingResult & { lastFills?: Record<string, LastFillRecord> }>({ type: "pending" });
-  console.log("luo-publish pending", result);
   if (!result.ok) {
     if (fromButton) {
       setStatus(result.error, "bad");
@@ -50,7 +55,11 @@ async function pull(fromButton: boolean): Promise<void> {
     return;
   }
   if (isLastFills(result.lastFills)) showFills(result.lastFills);
-  if (fromButton || result.items.length > 0) showResult(result);
+  if (fromButton || result.items.length > 0) {
+    // Keep draft bodies, rendered HTML and image data out of popup diagnostics.
+    const reports = (result as { reports?: Array<{platform: string; ok: boolean}> }).reports ?? [];
+    showResult({ platforms: result.items.map(item => item.platform), reports });
+  }
 }
 
 pairEl?.addEventListener("click", () => {
@@ -79,7 +88,10 @@ pullEl?.addEventListener("click", () => {
 
 void send<{ ok: true; pairing: PairingState | null; lastFills?: Record<string, LastFillRecord> }>({ type: "state" }).then((state) => {
   if (state?.pairing) showPaired(state.pairing);
-  else setStatus("未配对", "idle");
+  else {
+    if (baseEl && !baseEl.value.trim()) baseEl.value = DEFAULT_BRIDGE_BASE;
+    setStatus("未配对（默认端口 27125，粘贴令牌即可配对）", "idle");
+  }
   if (isLastFills(state?.lastFills)) showFills(state.lastFills);
 });
 

@@ -1,13 +1,19 @@
 import type { PushImage } from "./fillers/types";
 
-export type PairOk = { ok: true; port: number };
-export type PairErr = { ok: false; error: string };
+export const BRIDGE_PROTOCOL_VERSION = 1;
+export const DEFAULT_BRIDGE_PORT = 27125;
+export const DEFAULT_BRIDGE_BASE = `http://127.0.0.1:${DEFAULT_BRIDGE_PORT}`;
+export const BRIDGE_PORT_SCAN_RANGE = 10;
+
+export type PairOk = { ok: true; port: number; protocolVersion?: number };
+export type PairErr = { ok: false; error: string; connectionError?: boolean };
 export type PairResult = PairOk | PairErr;
 
 export type PendingItem = {
   platform: string;
   title: string;
   markdown: string;
+  html?: string;
   images?: PushImage[];
   slug?: string;
   autoPublish?: boolean;
@@ -82,6 +88,17 @@ async function readJson(res: Response): Promise<Record<string, unknown> | null> 
   }
 }
 
+function checkProtocol(res: Response, body: Record<string, unknown> | null): string | null {
+  const headerRaw = typeof res.headers?.get === "function" ? res.headers.get("x-luo-protocol") : null;
+  const headerVer = headerRaw ? Number(headerRaw) : undefined;
+  const bodyVer = typeof body?.protocolVersion === "number" ? body.protocolVersion : undefined;
+  const remoteVer = bodyVer ?? (Number.isInteger(headerVer) ? headerVer : undefined);
+  if (remoteVer !== undefined && remoteVer !== BRIDGE_PROTOCOL_VERSION) {
+    return `协议版本不匹配（插件 v${remoteVer} / 扩展 v${BRIDGE_PROTOCOL_VERSION}），请同步升级插件与扩展`;
+  }
+  return null;
+}
+
 export async function requestPair(baseUrl: string, token: string): Promise<PairResult> {
   const base = normalizeBridgeBase(baseUrl);
   if (!base) return { ok: false, error: HOST_ERROR };
@@ -92,12 +109,44 @@ export async function requestPair(baseUrl: string, token: string): Promise<PairR
       body: JSON.stringify({ token }),
     });
     const body = await readJson(res);
-    if (body?.ok === true && typeof body.port === "number") return { ok: true, port: body.port };
+    const mismatch = checkProtocol(res, body);
+    if (mismatch) return { ok: false, error: mismatch };
+    if (body?.ok === true && typeof body.port === "number") {
+      if (new URL(base).port !== String(body.port)) return { ok: false, error: "本地桥返回端口不匹配" };
+      const ok: PairOk = { ok: true, port: body.port };
+      if (typeof body.protocolVersion === "number") ok.protocolVersion = body.protocolVersion;
+      return ok;
+    }
     if (body?.ok === false && typeof body.error === "string") return { ok: false, error: body.error };
     return { ok: false, error: "配对响应无效" };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "配对失败" };
+    return { ok: false, error: err instanceof Error ? err.message : "配对失败", connectionError: true };
   }
+}
+
+/**
+ * Scan the default loopback port window (`27125..27134`) for a bridge whose
+ * cryptographic pairing token matches. Never pairs with an untrusted listener.
+ */
+export async function discoverBridgePort(
+  token: string,
+  startPort = DEFAULT_BRIDGE_PORT,
+  range = BRIDGE_PORT_SCAN_RANGE,
+): Promise<PairResult> {
+  const trimmed = token.trim();
+  if (!trimmed) return { ok: false, error: "missing token" };
+  let lastErr: PairErr = { ok: false, error: "未检测到运行中的 Obsidian 本地桥" };
+  for (let offset = 0; offset < range; offset++) {
+    const port = startPort + offset;
+    if (port > 65535) break;
+    const res = await requestPair(`http://127.0.0.1:${port}`, trimmed);
+    if (res.ok) return res;
+    if (!res.connectionError && res.error !== "invalid token") {
+      return res;
+    }
+    lastErr = res;
+  }
+  return lastErr;
 }
 
 export async function requestPending(baseUrl: string, token: string): Promise<PendingResult> {
@@ -108,13 +157,34 @@ export async function requestPending(baseUrl: string, token: string): Promise<Pe
       headers: { "X-Luo-Token": token },
     });
     const body = await readJson(res);
+    const mismatch = checkProtocol(res, body);
+    if (mismatch) return { ok: false, error: mismatch };
     if (body?.ok === true && Array.isArray(body.items)) {
       return { ok: true, items: body.items as PendingItem[] };
     }
     if (body?.ok === false && typeof body.error === "string") return { ok: false, error: body.error };
     return { ok: false, error: "拉取响应无效" };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "拉取失败" };
+    return { ok: false, error: err instanceof Error ? err.message : "拉取失败", connectionError: true };
+  }
+}
+
+export async function requestRules(
+  baseUrl: string,
+  token: string,
+): Promise<{ ok: true; rules: unknown } | { ok: false; error: string }> {
+  const base = normalizeBridgeBase(baseUrl);
+  if (!base) return { ok: false, error: HOST_ERROR };
+  try {
+    const res = await fetch(`${base}/rules`, {
+      headers: { "X-Luo-Token": token },
+    });
+    const body = await readJson(res);
+    if (body?.ok === true) return { ok: true, rules: body.rules ?? null };
+    if (body?.ok === false && typeof body.error === "string") return { ok: false, error: body.error };
+    return { ok: false, error: "规则响应无效" };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "规则拉取失败" };
   }
 }
 

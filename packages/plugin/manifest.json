@@ -1,9 +1,9 @@
 {
   "id": "luo-publish",
-  "name": "Luo Publish",
-  "version": "0.2.0",
+  "name": "稿舟",
+  "version": "0.5.1",
   "minAppVersion": "1.5.0",
-  "description": "本地知识库入库 + 多平台填草稿（自动发布默认关闭）",
+  "description": "Distribute Markdown notes as drafts, Xiaohongshu cards, and WeChat themes across 10 platforms through a companion browser extension.",
   "author": "yu luo",
   "isDesktopOnly": true
 }

@@ -1,22 +1,31 @@
-import type { TFile, Vault } from "obsidian";
+import { normalizePath, requestUrl, type TFile, type Vault } from "obsidian";
 import {
   DRAFT_STATE_LABELS,
   KNOWN_STATUS_KEYS,
   PLATFORMS,
   STATUS_KEY_LABELS,
   initialStatus,
+  listOutboxSlugs,
   type DraftState,
   type Platform,
   type StatusJson,
+  type StatusKey,
 } from "./outbox";
+import { ALL_PLATFORMS, PLATFORM_META, platformMeta } from "./platforms";
 import { dropImageLines, PLATFORM_LABEL, publishArticle } from "./publish-body";
+import { renderSemanticHtml } from "./renderers/rich-html";
+import { renderWechatHtml } from "./renderers/wechat-html";
 import type { FillReport, PushItem } from "./bridge-server";
-import { attachImages } from "./images";
+import { attachImages, type PushImage } from "./images";
+import { DEFAULT_OUTBOX_DIR, sanitizeVaultDir } from "./settings";
 
 export const PLATFORM_CHOICES: { id: Platform; label: string }[] = PLATFORMS.map((id) => ({
   id,
   label: PLATFORM_LABEL[id],
 }));
+
+/** Re-exported so callers can keep importing the task-folder helper from status. */
+export { listOutboxSlugs };
 
 export type BridgeEndpoint = { port: number; token: string };
 
@@ -28,17 +37,7 @@ export type DraftPush = {
   slug?: string;
 };
 
-const STATES = new Set<DraftState>(["generated", "queued", "filled", "published", "failed"]);
-
-export function listOutboxSlugs(paths: readonly string[]): string[] {
-  const slugs = new Set<string>();
-  for (const path of paths) {
-    const match = /^raw\/outbox\/([^/]+)\/status\.json$/.exec(path);
-    const slug = match?.[1];
-    if (slug) slugs.add(slug);
-  }
-  return [...slugs].sort((a, b) => a.localeCompare(b));
-}
+const STATES = new Set<DraftState>(["generated", "queued", "filled", "published", "failed", "login_required", "needs_review"]);
 
 export function suggestSlugs(slugs: readonly string[], query: string): string[] {
   const q = query.trim().toLowerCase();
@@ -73,14 +72,20 @@ function assertSlug(slug: string): void {
 }
 
 function assertPlatform(platform: string): asserts platform is Platform {
-  if (!(PLATFORMS as readonly string[]).includes(platform)) {
+  if (!(ALL_PLATFORMS as readonly string[]).includes(platform)) {
     throw new Error(`未知平台：${platform}`);
   }
 }
 
+function assertStatusKey(key: string): asserts key is StatusKey {
+  if (!KNOWN_STATUS_KEYS.includes(key)) {
+    throw new Error(`未知平台：${key}`);
+  }
+}
+
 /**
- * Status is a loose map of known status keys to states. Unknown keys (source)
- * and invalid values are ignored so a missing/extra key never breaks the read.
+ * Status is a loose map of known platform keys to states. Unknown keys (source, errors,
+ * platforms this build does not know) and invalid values are ignored so a missing/extra key never breaks the read.
  */
 export function parseStatus(text: string): StatusJson {
   let parsed: unknown;
@@ -99,9 +104,14 @@ export function parseStatus(text: string): StatusJson {
   return status;
 }
 
-async function readStatusFile(vault: Vault, slug: string): Promise<{ file: TFile; status: StatusJson }> {
+async function readStatusFile(
+  vault: Vault,
+  slug: string,
+  outboxDir = DEFAULT_OUTBOX_DIR,
+): Promise<{ file: TFile; status: StatusJson }> {
   assertSlug(slug);
-  const path = `raw/outbox/${slug}/status.json`;
+  const base = sanitizeVaultDir(outboxDir, DEFAULT_OUTBOX_DIR);
+  const path = normalizePath(`${base}/${slug}/status.json`);
   const file = vault.getAbstractFileByPath(path);
   if (!file) throw new Error(`未找到分发任务：${slug}`);
   const text = await vault.read(file as TFile);
@@ -109,52 +119,92 @@ async function readStatusFile(vault: Vault, slug: string): Promise<{ file: TFile
 }
 
 /** Current per-platform states for one task. Throws when the task is missing or unreadable. */
-export async function readStatus(vault: Vault, slug: string): Promise<StatusJson> {
-  const { status } = await readStatusFile(vault, slug);
+export async function readStatus(vault: Vault, slug: string, outboxDir = DEFAULT_OUTBOX_DIR): Promise<StatusJson> {
+  const { status } = await readStatusFile(vault, slug, outboxDir);
   return status;
 }
 
-export async function markQueued(vault: Vault, slug: string, platform: Platform): Promise<StatusJson> {
-  return writeState(vault, slug, platform, "queued");
+export async function markQueued(
+  vault: Vault,
+  slug: string,
+  platform: Platform,
+  outboxDir = DEFAULT_OUTBOX_DIR,
+): Promise<StatusJson> {
+  return writeState(vault, slug, platform, "queued", undefined, outboxDir);
 }
 
-export async function markFilled(vault: Vault, slug: string, platform: Platform): Promise<StatusJson> {
-  return writeState(vault, slug, platform, "filled");
+export async function markFilled(
+  vault: Vault,
+  slug: string,
+  platform: Platform,
+  outboxDir = DEFAULT_OUTBOX_DIR,
+): Promise<StatusJson> {
+  return writeState(vault, slug, platform, "filled", undefined, outboxDir);
 }
 
-export async function markPublished(vault: Vault, slug: string, platform: Platform): Promise<StatusJson> {
-  return writeState(vault, slug, platform, "published");
+export async function markPublished(
+  vault: Vault,
+  slug: string,
+  key: StatusKey,
+  outboxDir = DEFAULT_OUTBOX_DIR,
+): Promise<StatusJson> {
+  return writeState(vault, slug, key, "published", undefined, outboxDir);
 }
 
-async function writeState(vault: Vault, slug: string, platform: Platform, state: DraftState): Promise<StatusJson> {
-  assertPlatform(platform);
-  const { file, status } = await readStatusFile(vault, slug);
-  // Rewrite the raw record so keys for platforms this build does not know survive.
-  let raw: unknown;
-  try {
-    raw = JSON.parse(await vault.read(file));
-  } catch {
-    raw = {};
-  }
-  const record = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  const next: Record<string, unknown> = { ...record, [platform]: state };
-  await vault.modify(file, `${JSON.stringify(next, null, 2)}\n`);
-  return { ...status, [platform]: state };
+async function writeState(
+  vault: Vault,
+  slug: string,
+  key: StatusKey,
+  state: DraftState,
+  error?: string,
+  outboxDir = DEFAULT_OUTBOX_DIR,
+): Promise<StatusJson> {
+  assertStatusKey(key);
+  const { file } = await readStatusFile(vault, slug, outboxDir);
+  const update = (text: string) => {
+    const record = JSON.parse(text);
+    if (!record || typeof record !== "object" || Array.isArray(record)) throw new Error("分发状态格式无效");
+    const next: Record<string, unknown> = { ...record, [key]: state };
+    // Keep failure reasons per platform; clear them once the platform moves on.
+    const errors =
+      record.errors && typeof record.errors === "object" && !Array.isArray(record.errors)
+        ? { ...(record.errors as Record<string, string>) }
+        : {};
+    if (["failed", "login_required", "needs_review"].includes(state) && error) errors[key] = error;
+    else delete errors[key];
+    if (Object.keys(errors).length > 0) next.errors = errors;
+    else delete next.errors;
+    return JSON.stringify(next, null, 2) + "\n";
+  };
+  if (vault.process) return parseStatus(await vault.process(file, update));
+  const text = update(await vault.read(file));
+  await vault.modify(file, text);
+  return parseStatus(text);
 }
 
 /**
  * Apply a fill/publish report from the browser extension.
- * fill ok → filled; fill fail → failed; publish ok → published; publish fail → filled (still in the editor).
+ * fill ok → filled; fill failure → failed, login_required or needs_review; publish ok → published; publish fail → filled (still in the editor).
  */
-export async function applyFillReport(vault: Vault, report: FillReport): Promise<StatusJson> {
+export async function applyFillReport(
+  vault: Vault,
+  report: FillReport,
+  outboxDir = DEFAULT_OUTBOX_DIR,
+): Promise<StatusJson> {
   assertSlug(report.slug);
   assertPlatform(report.platform);
   if (report.stage !== "fill" && report.stage !== "publish") throw new Error("未知的回报阶段");
   if (typeof report.ok !== "boolean") throw new Error("回报结果无效");
   let state: DraftState;
-  if (!report.ok) state = report.stage === "publish" ? "filled" : "failed";
+  if (!report.ok && report.stage === "fill") {
+    const reason = report.reason ?? "";
+    if (/请先登录|未检测到公众号后台会话/.test(reason)) state = "login_required";
+    else if (/读回|勿重复分发|已停止写入|防止覆盖/.test(reason)) state = "needs_review";
+    else state = "failed";
+  }
+  else if (!report.ok) state = "filled";
   else state = report.stage === "publish" ? "published" : "filled";
-  return writeState(vault, report.slug, report.platform, state);
+  return writeState(vault, report.slug, report.platform, state, report.ok ? undefined : report.reason, outboxDir);
 }
 
 /** One line per key actually present in the status, e.g. "小红书：已填入". */
@@ -166,14 +216,39 @@ export function statusLines(status: StatusJson): string[] {
   });
 }
 
+/** Per-platform failure reasons written by the extension report, if any. */
+export async function readErrors(
+  vault: Vault,
+  slug: string,
+  outboxDir = DEFAULT_OUTBOX_DIR,
+): Promise<Record<string, string>> {
+  assertSlug(slug);
+  const base = sanitizeVaultDir(outboxDir, DEFAULT_OUTBOX_DIR);
+  const file = vault.getAbstractFileByPath(normalizePath(`${base}/${slug}/status.json`));
+  if (!file) return {};
+  try {
+    const parsed: unknown = JSON.parse(await vault.read(file as TFile));
+    const errors = parsed && typeof parsed === "object" ? (parsed as { errors?: unknown }).errors : undefined;
+    if (!errors || typeof errors !== "object" || Array.isArray(errors)) return {};
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(errors)) {
+      if (typeof value === "string" && value) out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Candidate directories for resolving image paths in a draft. The task folder comes
  * first, then the source folder the note came from.
  */
-async function sourceDirsOf(vault: Vault, slug: string): Promise<string[]> {
-  const dirs: string[] = [`raw/outbox/${slug}`];
+async function sourceDirsOf(vault: Vault, slug: string, outboxDir = DEFAULT_OUTBOX_DIR): Promise<string[]> {
+  const base = sanitizeVaultDir(outboxDir, DEFAULT_OUTBOX_DIR);
+  const dirs: string[] = [normalizePath(`${base}/${slug}`)];
   try {
-    const file = vault.getAbstractFileByPath(`raw/outbox/${slug}/status.json`);
+    const file = vault.getAbstractFileByPath(normalizePath(`${base}/${slug}/status.json`));
     if (file) {
       const parsed: unknown = JSON.parse(await vault.read(file as TFile));
       const source = parsed && typeof parsed === "object" ? (parsed as { source?: unknown }).source : undefined;
@@ -191,69 +266,91 @@ async function sourceDirsOf(vault: Vault, slug: string): Promise<string[]> {
 }
 
 /** Platforms where the extension can drive a real file input. Others keep the markdown image lines. */
-const IMAGE_PLATFORMS: readonly Platform[] = ["x", "xiaohongshu"];
+const IMAGE_PLATFORMS: readonly Platform[] = PLATFORM_META.filter((m) => m.supportsImages).map((m) => m.id);
 
-/** POST /push on the plugin's 127.0.0.1 bridge, then mark that platform filled or queued. */
+export type PushDraftExtras = {
+  /** Pre-rendered rich HTML (e.g., inline-CSS WeChat theme output). */
+  html?: string;
+  /** Generated images (e.g., Xiaohongshu 3:4 cards) used when the note has no inline vault images. */
+  generatedImages?: PushImage[];
+};
+
+/** POST /push on the plugin's 127.0.0.1 bridge, then mark that platform queued. */
 export async function pushDraft(
   vault: Vault,
   slug: string,
   platform: Platform,
   endpoint: BridgeEndpoint,
-  next: "filled" | "queued" = "filled",
   autoPublish = false,
   onNotes?: (notes: string[]) => void,
+  outboxDir = DEFAULT_OUTBOX_DIR,
+  extras?: PushDraftExtras,
 ): Promise<StatusJson> {
   assertSlug(slug);
   assertPlatform(platform);
   if (!Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) {
     throw new Error("推送失败：桥端口无效");
   }
-  const draftPath = `raw/outbox/${slug}/${platform}.md`;
+  const base = sanitizeVaultDir(outboxDir, DEFAULT_OUTBOX_DIR);
+  const draftPath = normalizePath(`${base}/${slug}/${platform}.md`);
   const draft = vault.getAbstractFileByPath(draftPath);
   if (!draft) throw new Error(`未找到草稿：${draftPath}`);
   const item = draftToPush(platform, await vault.read(draft as TFile), slug);
   let markdown = item.markdown;
   let images: PushItem["images"];
+  const meta = platformMeta(platform);
   if (item.imagePaths && item.imagePaths.length > 0) {
     if (IMAGE_PLATFORMS.includes(platform)) {
-      const attached = await attachImages(vault, item.imagePaths, await sourceDirsOf(vault, slug));
+      const attached = await attachImages(vault, item.imagePaths, await sourceDirsOf(vault, slug, base), meta.maxImages);
       if (attached.notes.length > 0) onNotes?.(attached.notes);
-      if (attached.images.length > 0) {
-        images = attached.images;
-        markdown = dropImageLines(markdown);
-      }
+      if (attached.images.length > 0) images = attached.images;
+      markdown = dropImageLines(markdown);
     } else {
       onNotes?.([`${PLATFORM_LABEL[platform]}：暂不支持自动传图，请在编辑器手动上传`]);
     }
   }
+  if ((!images || images.length === 0) && extras?.generatedImages && extras.generatedImages.length > 0) {
+    if (IMAGE_PLATFORMS.includes(platform)) {
+      images = extras.generatedImages.slice(0, meta.maxImages);
+    }
+  }
   const wire: PushItem = { platform: item.platform, title: item.title, markdown, slug };
+  if (extras?.html) {
+    wire.html = extras.html;
+  } else if (meta.formatMode === "semantic-html") {
+    wire.html = renderSemanticHtml(markdown, item.title);
+  } else if (meta.formatMode === "inline-css-html") {
+    wire.html = renderWechatHtml(markdown, "clean-classic", item.title);
+  }
   if (images) wire.images = images;
   if (autoPublish) wire.autoPublish = true;
-  let res: Response;
+  let status: number;
+  let body: unknown = null;
   try {
-    res = await fetch(`http://127.0.0.1:${endpoint.port}/push`, {
+    const res = await requestUrl({
+      url: `http://127.0.0.1:${endpoint.port}/push`,
       method: "POST",
+      contentType: "application/json",
       headers: {
-        "content-type": "application/json",
         "x-luo-token": endpoint.token,
       },
       body: JSON.stringify(wire),
+      throw: false,
     });
+    status = res.status;
+    try {
+      body = res.json;
+    } catch {
+      body = null;
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : "无法连接桥";
     throw new Error(`推送失败：${message}`);
   }
-  let body: unknown = null;
-  try {
-    body = await res.json();
-  } catch {
-    body = null;
-  }
   const record = body && typeof body === "object" ? (body as { ok?: unknown; error?: unknown }) : {};
-  if (!res.ok || record.ok !== true) {
-    const error = typeof record.error === "string" ? record.error : `HTTP ${res.status}`;
+  if (status < 200 || status >= 300 || record.ok !== true) {
+    const error = typeof record.error === "string" ? record.error : `HTTP ${status}`;
     throw new Error(`推送失败：${error}`);
   }
-  if (next === "queued") return markQueued(vault, slug, platform);
-  return markFilled(vault, slug, platform);
+  return markQueued(vault, slug, platform, base);
 }

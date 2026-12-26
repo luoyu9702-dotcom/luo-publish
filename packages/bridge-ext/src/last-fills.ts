@@ -7,6 +7,12 @@ export const PLATFORM_ROWS = [
   { id: "bilibili", label: "B站专栏" },
   { id: "xiaohongshu", label: "小红书" },
   { id: "csdn", label: "CSDN" },
+  { id: "zhihu", label: "知乎" },
+  { id: "juejin", label: "掘金" },
+  { id: "wechat", label: "微信公众号" },
+  { id: "weibo", label: "微博" },
+  { id: "toutiao", label: "今日头条" },
+  { id: "jike", label: "即刻" },
 ] as const;
 
 export type LastFillRecord = {
@@ -19,6 +25,8 @@ export type LastFillRecord = {
 export function fillStatusText(label: string, record: LastFillRecord | undefined): string {
   if (!record) return `${label}：尚未填写`;
   if (record.ok) return record.stage === "publish" ? `${label}：已发布` : `${label}：已填入`;
+  if (/请先登录|未检测到公众号后台会话/.test(record.reason ?? "")) return label + "：待登录 · " + record.reason;
+  if (/读回|勿重复分发|已停止写入|防止覆盖/.test(record.reason ?? "")) return label + "：待核对 · " + record.reason;
   return `${label}：失败：${record.reason ?? "未知原因"}`;
 }
 

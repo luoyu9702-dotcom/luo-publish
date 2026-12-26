@@ -1,8 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "Luo Publish Bridge",
-  "version": "0.2.0",
-  "description": "与 luo-publish 配对，拉取草稿并填入 X、小红书、B站专栏和 CSDN 编辑器（自动发布需在插件里按平台开启）",
+  "name": "稿舟 Bridge",
+  "version": "0.5.1",
+  "description": "Pair with 稿舟 in Obsidian to fill drafts on 10 platforms (X, Xiaohongshu, WeChat, Bilibili, Zhihu, Juejin, etc.).",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "permissions": [
     "storage",
     "tabs",
@@ -16,13 +21,26 @@
     "https://creator.xiaohongshu.com/*",
     "https://member.bilibili.com/*",
     "https://mp.csdn.net/*",
-    "https://editor.csdn.net/*"
+    "https://editor.csdn.net/*",
+    "https://www.zhihu.com/*",
+    "https://zhuanlan.zhihu.com/*",
+    "https://juejin.cn/*",
+    "https://mp.weixin.qq.com/*",
+    "https://weibo.com/*",
+    "https://passport.weibo.com/*",
+    "https://mp.toutiao.com/*",
+    "https://web.okjike.com/*"
   ],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Luo Publish 配对",
-    "default_popup": "popup.html"
+    "default_title": "稿舟 Bridge",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   }
 }

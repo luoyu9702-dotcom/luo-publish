@@ -1,28 +1,35 @@
-import { fill as fillBilibili, openBilibiliEditorTab, waitForTabComplete as waitBilibili } from "./fillers/bilibili";
-import { fill as fillCsdn, openCsdnEditorTab, waitForTabComplete as waitCsdn } from "./fillers/csdn";
-import { fill as fillX, openXEditorTab, waitForTabComplete as waitX } from "./fillers/x";
-import { fill as fillXiaohongshu, openXiaohongshuEditorTab, waitForTabComplete as waitXiaohongshu } from "./fillers/xiaohongshu";
+import { executeDriverFill } from "./drivers/registry";
 import { publishTab } from "./fillers/publish";
 import type { FillResult } from "./fillers/types";
 import { LAST_FILLS_KEY, isLastFills, mergeLastFills, type LastFillRecord } from "./last-fills";
 import {
+  BRIDGE_PORT_SCAN_RANGE,
+  DEFAULT_BRIDGE_BASE,
+  DEFAULT_BRIDGE_PORT,
   PAIRING_KEY,
+  discoverBridgePort,
   isPairingState,
   normalizeBridgeBase,
   requestPair,
   requestPending,
   requestReport,
+  requestRules,
   type PairingState,
   type PendingItem,
 } from "./pairing";
+import { isSelectorRuleBundle, loadCachedRules, saveCachedRules } from "./rules/rule-store";
 
 /** Chrome's alarm floor is 1 minute. Stay inside the 1–2 minute poll. */
 export const AUTO_PULL_PERIOD_MINUTES = 1;
 export const AUTO_PULL_ALARM = "luo-auto-pull";
 
+/** Only these 3 platforms ever allow auto-publish clicks when opted in. */
+const AUTO_PUBLISH_ALLOWED = new Set(["x", "xiaohongshu", "bilibili"]);
+
 type PairMessage = { type: "pair"; baseUrl?: string; token?: string };
 type PendingMessage = { type: "pending" };
 type StateMessage = { type: "state" };
+type SyncRulesMessage = { type: "sync-rules" };
 
 chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
   void route(message).then(
@@ -37,22 +44,41 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
 
 async function route(message: unknown): Promise<unknown> {
   if (!message || typeof message !== "object") return { ok: false, error: "无效消息" };
-  const msg = message as PairMessage | PendingMessage | StateMessage;
+  const msg = message as PairMessage | PendingMessage | StateMessage | SyncRulesMessage;
   if (msg.type === "pair") return pair(msg);
   if (msg.type === "pending") return pending();
   if (msg.type === "state") return state();
+  if (msg.type === "sync-rules") return syncRulesFromBridge();
   return { ok: false, error: "无效消息" };
 }
 
+async function syncRulesFromBridge(): Promise<{ ok: boolean; version?: string }> {
+  const pairing = await loadPairing();
+  if (!pairing) return { ok: false };
+  const res = await requestRules(pairing.baseUrl, pairing.token);
+  if (res.ok && isSelectorRuleBundle(res.rules)) {
+    await saveCachedRules(res.rules);
+    return { ok: true, version: res.rules.version };
+  }
+  return { ok: false };
+}
+
 async function pair(msg: PairMessage): Promise<unknown> {
-  const baseUrl = normalizeBridgeBase(msg.baseUrl ?? "");
+  const rawBase = (msg.baseUrl ?? "").trim() || DEFAULT_BRIDGE_BASE;
+  const baseUrl = normalizeBridgeBase(rawBase);
   if (!baseUrl) return { ok: false, error: "桥地址必须是 http://127.0.0.1:端口" };
   const token = (msg.token ?? "").trim();
-  const result = await requestPair(baseUrl, token);
+  let result = await requestPair(baseUrl, token);
+  if (!result.ok && (result.connectionError || result.error === "invalid token") && baseUrl === DEFAULT_BRIDGE_BASE) {
+    const discovered = await discoverBridgePort(token);
+    if (discovered.ok) result = discovered;
+  }
   if (!result.ok) return result;
-  const pairing: PairingState = { baseUrl, token, paired: true, port: result.port };
+  const resolvedBase = `http://127.0.0.1:${result.port}`;
+  const pairing: PairingState = { baseUrl: resolvedBase, token, paired: true, port: result.port };
   await chrome.storage.local.set({ [PAIRING_KEY]: pairing });
   await ensureAutoPullAlarm();
+  void syncRulesFromBridge().catch(() => {});
   return result;
 }
 
@@ -68,25 +94,46 @@ async function pending(): Promise<unknown> {
 }
 
 async function fillFromPending(): Promise<unknown> {
-  const pairing = await loadPairing();
+  let pairing = await loadPairing();
   if (!pairing) return { ok: false, error: "尚未配对" };
-  const result = await requestPending(pairing.baseUrl, pairing.token);
-  console.log("luo-publish pending", result);
+  let result = await requestPending(pairing.baseUrl, pairing.token);
+  if (
+    !result.ok &&
+    (result.connectionError || result.error === "invalid token") &&
+    pairing.port >= DEFAULT_BRIDGE_PORT &&
+    pairing.port < DEFAULT_BRIDGE_PORT + BRIDGE_PORT_SCAN_RANGE
+  ) {
+    const discovered = await discoverBridgePort(pairing.token);
+    if (discovered.ok) {
+      const resolvedBase = `http://127.0.0.1:${discovered.port}`;
+      pairing = { ...pairing, baseUrl: resolvedBase, port: discovered.port };
+      await chrome.storage.local.set({ [PAIRING_KEY]: pairing });
+      result = await requestPending(pairing.baseUrl, pairing.token);
+    }
+  }
   if (!result.ok) return result;
+
+  const cachedRules = await loadCachedRules();
   const fills: Array<{ platform: string } & FillResult & { stage: "fill" | "publish" }> = [];
   const reports: Array<{ platform: string; ok: boolean; error?: string }> = [];
   const opened = new Set<string>();
   for (const item of result.items) {
-    const outcome = await fillPendingItem(item, !opened.has(item.platform));
+    const outcome = await fillPendingItem(item, !opened.has(item.platform), cachedRules);
     opened.add(item.platform);
-    const { tabId, ...fill } = outcome;
+    const { tabId, engine: _engine, ...fill } = outcome;
     fills.push({ ...fill, stage: "fill" });
     if (!item.slug) continue;
     let stage: "fill" | "publish" = "fill";
     let ok = fill.ok;
     let reason: string | undefined;
     if (!fill.ok) reason = fill.reason;
-    if (fill.ok && tabId !== undefined && item.autoPublish) {
+    if (
+      fill.ok &&
+      tabId !== undefined &&
+      item.autoPublish &&
+      item.platform !== "csdn" &&
+      AUTO_PUBLISH_ALLOWED.has(item.platform)
+    ) {
       stage = "publish";
       const published = await publishTab(tabId, item.platform);
       fills.push({ platform: item.platform, ...published, stage: "publish" });
@@ -109,40 +156,18 @@ async function fillFromPending(): Promise<unknown> {
   return { ...result, fills, lastFills, reports };
 }
 
-type FillOutcome = { platform: string } & FillResult & { tabId?: number };
-
-async function fillPendingItem(item: PendingItem, reuseEditor: boolean): Promise<FillOutcome> {
-  const payload = { title: item.title, markdown: item.markdown, images: item.images };
-  try {
-    if (item.platform === "xiaohongshu") {
-      const tabs = chrome.tabs as unknown as Parameters<typeof openXiaohongshuEditorTab>[0];
-      const tabId = await openXiaohongshuEditorTab(tabs, reuseEditor);
-      await waitXiaohongshu(tabId, tabs);
-      return { platform: "xiaohongshu", ...(await fillXiaohongshu(tabId, payload)), tabId };
-    }
-    if (item.platform === "bilibili") {
-      const tabs = chrome.tabs as unknown as Parameters<typeof openBilibiliEditorTab>[0];
-      const tabId = await openBilibiliEditorTab(tabs, reuseEditor);
-      await waitBilibili(tabId, tabs);
-      return { platform: "bilibili", ...(await fillBilibili(tabId, payload)), tabId };
-    }
-    if (item.platform === "x") {
-      const tabs = chrome.tabs as unknown as Parameters<typeof openXEditorTab>[0];
-      const tabId = await openXEditorTab(tabs, reuseEditor);
-      await waitX(tabId, tabs);
-      return { platform: "x", ...(await fillX(tabId, payload)), tabId };
-    }
-    if (item.platform === "csdn") {
-      const tabs = chrome.tabs as unknown as Parameters<typeof openCsdnEditorTab>[0];
-      const tabId = await openCsdnEditorTab(tabs, reuseEditor);
-      await waitCsdn(tabId, tabs);
-      return { platform: "csdn", ...(await fillCsdn(tabId, payload)), tabId };
-    }
-    return { platform: item.platform, ok: false, reason: "尚未支持该平台填表" };
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : "打开编辑器失败";
-    return { platform: item.platform, ok: false, reason };
-  }
+async function fillPendingItem(
+  item: PendingItem,
+  reuseEditor: boolean,
+  cachedRules: Awaited<ReturnType<typeof loadCachedRules>>,
+) {
+  const payload = {
+    title: item.title,
+    markdown: item.markdown,
+    ...(item.html ? { html: item.html } : {}),
+    ...(item.images ? { images: item.images } : {}),
+  };
+  return executeDriverFill(item.platform, payload, reuseEditor, cachedRules);
 }
 
 async function state(): Promise<unknown> {

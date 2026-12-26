@@ -1,4 +1,4 @@
-import { TFile, type Vault } from "obsidian";
+import { normalizePath, TFile, type Vault } from "obsidian";
 import type { Domain } from "./ingest";
 
 export function buildSourceSummary(input: { title: string; rawPath: string; ingested: string }): string {
@@ -22,7 +22,10 @@ export function upsertIndexMarkdown(existing: string, domain: Domain, stub: stri
   const normalized = existing.replace(/\r\n/g, "\n");
   const lines = normalized.split("\n");
   const heading = `## ${domain}`;
-  const headingIdx = lines.findIndex((line) => line.trim() === heading);
+  // Vaults often title a section with prose, e.g. `## AI 工具 ai-tools/`. Match those too
+  // so an ingest lands in the existing section instead of starting a duplicate one.
+  const exact = lines.findIndex((line) => line.trim() === heading);
+  const headingIdx = exact === -1 ? lines.findIndex((line) => line.startsWith("## ") && line.includes(domain)) : exact;
   if (headingIdx === -1) {
     const base = normalized.replace(/\s*$/, "");
     const prefix = base.length > 0 ? `${base}\n\n` : "";
@@ -55,7 +58,7 @@ export function upsertIndexMarkdown(existing: string, domain: Domain, stub: stri
 }
 
 async function ensureParentFolders(vault: Vault, filePath: string): Promise<void> {
-  const parts = filePath.split("/");
+  const parts = normalizePath(filePath).split("/");
   parts.pop();
   let current = "";
   for (const part of parts) {
@@ -72,12 +75,13 @@ function asFile(value: { path: string }): TFile {
 
 /** Copy note bytes. Refuses to overwrite an existing raw file. */
 export async function copyNote(vault: Vault, source: TFile, rawDest: string): Promise<void> {
-  if (vault.getAbstractFileByPath(rawDest)) {
-    throw new Error(`raw 已存在，未覆盖：${rawDest}`);
+  const dest = normalizePath(rawDest);
+  if (vault.getAbstractFileByPath(dest)) {
+    throw new Error(`raw 已存在，未覆盖：${dest}`);
   }
-  await ensureParentFolders(vault, rawDest);
+  await ensureParentFolders(vault, dest);
   const bytes = await vault.readBinary(source);
-  await vault.createBinary(rawDest, bytes);
+  await vault.createBinary(dest, bytes);
 }
 
 /** Create the wiki source stub. An existing page is left unchanged. */
@@ -86,14 +90,16 @@ export async function writeSourceSummary(
   wikiPath: string,
   markdown: string,
 ): Promise<"created" | "exists"> {
-  if (vault.getAbstractFileByPath(wikiPath)) return "exists";
-  await ensureParentFolders(vault, wikiPath);
-  await vault.create(wikiPath, markdown);
+  const dest = normalizePath(wikiPath);
+  if (vault.getAbstractFileByPath(dest)) return "exists";
+  await ensureParentFolders(vault, dest);
+  await vault.create(dest, markdown);
   return "created";
 }
 
-export async function appendLog(vault: Vault, logLine: string): Promise<void> {
-  const path = "wiki/log.md";
+export async function appendLog(vault: Vault, logLine: string, wikiDir = "wiki"): Promise<void> {
+  const cleanWiki = wikiDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") || "wiki";
+  const path = normalizePath(`${cleanWiki}/log.md`);
   const existing = vault.getAbstractFileByPath(path);
   if (!existing) {
     await ensureParentFolders(vault, path);
@@ -103,8 +109,9 @@ export async function appendLog(vault: Vault, logLine: string): Promise<void> {
   await vault.process(asFile(existing), (data) => joinLog(data, logLine));
 }
 
-export async function upsertIndex(vault: Vault, domain: Domain, stub: string): Promise<void> {
-  const path = "wiki/index.md";
+export async function upsertIndex(vault: Vault, domain: Domain, stub: string, wikiDir = "wiki"): Promise<void> {
+  const cleanWiki = wikiDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") || "wiki";
+  const path = normalizePath(`${cleanWiki}/index.md`);
   const existing = vault.getAbstractFileByPath(path);
   if (!existing) {
     await ensureParentFolders(vault, path);

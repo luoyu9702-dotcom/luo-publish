@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -75,12 +75,15 @@ function activeNote(text: string) {
   return { file, stored: { "Notes/foo.md": { kind: "file" as const, text } } };
 }
 
-function harness(vault: Vault, file: TFile | null) {
+function harness(vault: Vault, file: TFile | null, data: Record<string, unknown> = {}) {
   const commands: { id: string; name: string; callback: () => Promise<void> | void }[] = [];
   const plugin = {
     app: {
       vault,
       workspace: { getActiveFile: () => file },
+    },
+    async loadData() {
+      return data;
     },
     addCommand(command: { id: string; name: string; callback: () => Promise<void> | void }) {
       commands.push(command);
@@ -89,21 +92,19 @@ function harness(vault: Vault, file: TFile | null) {
   return { commands, plugin: plugin as unknown as Plugin };
 }
 
-function ingestLayout(root: string): void {
-  mkdirSync(path.join(root, "raw", "sources", "inbox"), { recursive: true });
-  writeFileSync(path.join(root, "raw", "sources", "inbox", "foo.md"), "# 标题\n\nhello\n", "utf8");
-  mkdirSync(path.join(root, "wiki", "sources"), { recursive: true });
-  writeFileSync(
-    path.join(root, "wiki", "sources", "foo.md"),
-    buildSourceSummary({ title: "foo", rawPath: "raw/sources/inbox/foo.md", ingested: "2026-10-24" }),
-    "utf8",
-  );
+function ingestLayout(files: Map<string, Stored>): void {
+  files.set("raw/sources/inbox/foo.md", { kind: "file", text: "# 标题\n\nhello\n" });
+  files.set("wiki/sources/foo.md", {
+    kind: "file",
+    text: buildSourceSummary({ title: "foo", rawPath: "raw/sources/inbox/foo.md", ingested: "2026-10-24" }),
+  });
 }
 
 function autoPublish(enabled: boolean, on: string[] = []): () => AutoPublishSettings {
   const settings: AutoPublishSettings = {
     enabled,
     platforms: {
+      ...DEFAULT_AUTO_PUBLISH.platforms,
       x: on.includes("x"),
       xiaohongshu: on.includes("xiaohongshu"),
       bilibili: on.includes("bilibili"),
@@ -115,12 +116,12 @@ function autoPublish(enabled: boolean, on: string[] = []): () => AutoPublishSett
 
 async function setup(text = "# 标题\n\nhello\n") {
   const root = tempRoot();
-  ingestLayout(root);
   const queuePath = path.join(root, "plugin", "data", "push-queue.json");
   const handle = await startBridge("secret-token", queuePath);
   handles.push(handle);
   const { file, stored } = activeNote(text);
   const { files, vault } = fakeVault(root, stored);
+  ingestLayout(files);
   const { commands, plugin } = harness(vault, file);
   registerPublishAllCommand(plugin, async () => ({ port: handle.port, token: "secret-token" }), autoPublish(true, ["x", "xiaohongshu"]));
   return { commands, files, queuePath, vault };
@@ -145,14 +146,16 @@ describe("一键发布", () => {
     expect(publishConfirmText("foo", [], ["x", "xiaohongshu", "bilibili", "csdn"])).toContain("自动发布：无");
   });
 
-  it("stops with 请先入库当前笔记 when the note was never ingested", async () => {
+  it("stops with 请先入库当前笔记 only when requireIngest is enabled", async () => {
     const root = tempRoot();
     const queuePath = path.join(root, "plugin", "data", "push-queue.json");
     const handle = await startBridge("secret-token", queuePath);
     handles.push(handle);
     const { file, stored } = activeNote("# 标题\n\nhello\n");
     const { files, vault } = fakeVault(root, stored);
-    const { commands, plugin } = harness(vault, file);
+    const { commands, plugin } = harness(vault, file, {
+      workspace: { enableIngest: true, requireIngest: true },
+    });
     registerPublishAllCommand(plugin, async () => ({ port: handle.port, token: "secret-token" }), autoPublish(true, ["x"]));
 
     await commands[0]?.callback();
@@ -164,12 +167,12 @@ describe("一键发布", () => {
 
   it("stops when no platform has auto-publish on", async () => {
     const root = tempRoot();
-    ingestLayout(root);
     const queuePath = path.join(root, "plugin", "data", "push-queue.json");
     const handle = await startBridge("secret-token", queuePath);
     handles.push(handle);
     const { file, stored } = activeNote("# 标题\n\nhello\n");
     const { files, vault } = fakeVault(root, stored);
+    ingestLayout(files);
     const { commands, plugin } = harness(vault, file);
     registerPublishAllCommand(plugin, async () => ({ port: handle.port, token: "secret-token" }), autoPublish(false));
 
@@ -195,9 +198,9 @@ describe("一键发布", () => {
 
     const queued = loadQueue(queuePath);
     expect(queued.map((item) => item.platform)).toEqual([...PLATFORMS]);
-    expect(queued.map((item) => item.autoPublish)).toEqual([true, true, undefined, undefined]);
+    expect(queued.map((item) => item.autoPublish)).toEqual([true, true, undefined, undefined, undefined, undefined]);
     expect(testNotices[0]).toBe(
-      "已加入浏览器队列 foo（X、小红书、B站专栏、CSDN）。X、小红书 将由扩展自动发布，其余仅填入草稿。",
+      "已加入浏览器队列 foo（X、小红书、B站专栏、CSDN、知乎、掘金）。X、小红书 将由扩展自动发布，其余仅填入草稿。",
     );
     // The B站 body is under 200 characters, so the shaping note follows the queue notice.
     expect(testNotices).toHaveLength(2);
@@ -210,6 +213,8 @@ describe("一键发布", () => {
         xiaohongshu: "queued",
         bilibili: "queued",
         csdn: "queued",
+        zhihu: "queued",
+        juejin: "queued",
         source: "Notes/foo.md",
       });
     }

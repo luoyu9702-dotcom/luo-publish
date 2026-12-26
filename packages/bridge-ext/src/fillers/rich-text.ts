@@ -1,0 +1,338 @@
+import type { FillPayload, FillResult } from "./types";
+
+/**
+ * Shared "title + body" filler for:
+ * - Markdown editors backed by CodeMirror 5 (掘金 ByteMD) — uses native `CodeMirror.setValue(markdown)`
+ * - Rich-text / semantic HTML editors (知乎 / 今日头条 / 微信公众号) — writes `payload.html` directly
+ *   and penetrates same-origin iframes (e.g. WeChat UEditor `#ueditor_0`)
+ * - Single-box short-post composers (微博 / 即刻)
+ *
+ * Nothing here may click a publish control.
+ */
+export type RichSelectors = {
+  titleSelectors: string[];
+  bodySelectors: string[];
+  missingReason: string;
+  /** True for short-post feeds (Weibo / Jike) that have a single composer box without a separate title input. */
+  singleBox?: boolean;
+  loginLabel?: string;
+  freshArticle?: boolean;
+};
+
+// Chrome serializes only this function. Keep every DOM helper inside it.
+export function fillRichPage(
+  { payload, selectors }: { payload: FillPayload; selectors: RichSelectors },
+  root: ParentNode = document,
+): FillResult | Promise<FillResult> {
+  if (selectors.loginLabel && root.querySelector(".SignFlow, .SignContainer-content, .auth-modal, .login-modal, form[action*='login']")) {
+    return { ok: false, reason: "请先登录" + selectors.loginLabel + "，再重试分发" };
+  }
+  function paragraphHtml(text: string): string {
+    const normalized = text.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
+    const blocks = normalized ? normalized.split(/\n{2,}/) : [""];
+    const esc = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return blocks.map((block) => `<p>${esc(block).replace(/\n/g, "<br>") || "<br>"}</p>`).join("");
+  }
+
+  function collectRoots(root: ParentNode): ParentNode[] {
+    const roots: ParentNode[] = [root];
+    if (typeof root.querySelectorAll === "function") {
+      try {
+        for (const frame of Array.from(root.querySelectorAll("iframe"))) {
+          try {
+            const doc = (frame as HTMLIFrameElement).contentDocument;
+            if (doc) roots.push(doc);
+          } catch {
+            // Cross-origin iframe; ignore safely
+          }
+        }
+      } catch {
+        // ignore selector errors on mock roots
+      }
+    }
+    return roots;
+  }
+
+  function findFirst(roots: ParentNode[], candidates: string[], skip?: Element | null): Element | null {
+    for (const scope of roots) {
+      for (const selector of candidates) {
+        let found: Element | null = null;
+        try {
+          found = scope.querySelector(selector);
+        } catch {
+          found = null;
+        }
+        if (selectors.freshArticle && found?.matches?.("#ueditor_0.mock-iframe")) {
+          found = found.querySelector(".ProseMirror[contenteditable=true]");
+        }
+        if (found?.tagName === "IFRAME") {
+          const body = (found as HTMLIFrameElement).contentDocument?.body;
+          if (body?.isContentEditable || body?.ownerDocument.designMode === "on") return body;
+          continue;
+        }
+        if (found && found !== skip) return found;
+      }
+    }
+    return null;
+  }
+
+  function write(el: Element, text: string, rich: boolean, preRenderedHtml?: string): void {
+    const node = el as HTMLInputElement &
+      HTMLElement & {
+        CodeMirror?: { setValue?(value: string): void; focus?(): void };
+        __quill?: { setText?(value: string): void; clipboard?: { dangerouslyPasteHTML(html: string): void } };
+      };
+
+    // CodeMirror 5 native API (Juejin ByteMD / Markdown editors): write raw Markdown directly.
+    const cmParent = node.parentElement as { CodeMirror?: { setValue?(value: string): void } } | null;
+    const cm = node.CodeMirror ?? cmParent?.CodeMirror;
+    if (cm && typeof cm.setValue === "function") {
+      cm.setValue(text);
+      if (typeof node.dispatchEvent === "function") {
+        node.dispatchEvent(new Event("input", { bubbles: true }));
+        node.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      return;
+    }
+
+    const parent = node.parentElement as { __quill?: typeof node.__quill } | null;
+    if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") {
+      const inputCtor = typeof HTMLInputElement === "undefined" ? undefined : HTMLInputElement;
+      const areaCtor = typeof HTMLTextAreaElement === "undefined" ? undefined : HTMLTextAreaElement;
+      const Proto = node.tagName === "TEXTAREA" ? areaCtor : inputCtor;
+      const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set : undefined;
+      if (setter) setter.call(node, text);
+      else node.value = text;
+    }
+    const quill =
+      node.__quill ??
+      parent?.__quill ??
+      (typeof node.closest === "function"
+        ? (node.closest(".ql-container") as { __quill?: typeof node.__quill } | null)?.__quill
+        : undefined);
+    if (rich && node.tagName !== "INPUT" && node.tagName !== "TEXTAREA" && node.tagName !== "PRE") {
+      const html = preRenderedHtml && preRenderedHtml.trim().length > 0 ? preRenderedHtml : paragraphHtml(text);
+      if (quill?.clipboard?.dangerouslyPasteHTML) {
+        quill.setText?.("");
+        quill.clipboard.dangerouslyPasteHTML(html);
+      } else {
+        let written = false;
+        const Transfer = typeof DataTransfer === "undefined" ? undefined : DataTransfer;
+        const Paste = typeof ClipboardEvent === "undefined" ? undefined : ClipboardEvent;
+        if (Transfer && Paste && typeof node.dispatchEvent === "function") {
+          const data = new Transfer();
+          data.setData("text/plain", text);
+          data.setData("text/html", html);
+          const event = new Paste("paste", { bubbles: true, cancelable: true, clipboardData: data });
+          node.dispatchEvent(event);
+          written = event.defaultPrevented;
+        }
+        if (!written) node.innerHTML = html;
+      }
+    } else if (node.tagName !== "INPUT" && "textContent" in node) {
+      node.textContent = text;
+    }
+    if (typeof node.dispatchEvent === "function") {
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+      node.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+
+  const roots = collectRoots(root);
+
+  if (selectors.singleBox && selectors.loginLabel === "微博" && payload.images?.length &&
+      !root.querySelector(".woo-modal-main .wbpro-layer")) {
+    // The home composer may restore a saved draft. Open only the navigation
+    // shortcut, never a submit button inside a form.
+    const launch = root.querySelector<HTMLElement>(".woo-pop-wrap-main button[title='发微博']");
+    if (launch && !launch.closest("form") && !launch.dataset.luoComposer) {
+      launch.dataset.luoComposer = "1";
+      launch.click();
+    }
+    return { ok: false, reason: selectors.missingReason };
+  }
+
+  if (selectors.singleBox) {
+    const boxEl = findFirst(roots, selectors.bodySelectors);
+    if (!boxEl) return { ok: false, reason: selectors.missingReason };
+    const combined =
+      payload.title && !payload.markdown.trimStart().startsWith(payload.title)
+        ? `${payload.title}\n\n${payload.markdown}`
+        : payload.markdown;
+    if (boxEl.matches?.("[data-lexical-editor=true]")) {
+      // Lexical owns its DOM. A paste needs a live caret and may be applied
+      // asynchronously. Never replace its innerHTML or paste twice.
+      const pasteOnce = async (): Promise<FillResult> => {
+        const clean = (value: string) => value.replace(/[\s\u200b\ufeff]/g, "");
+        const read = () => {
+          const current = findFirst(collectRoots(root), selectors.bodySelectors) as HTMLElement | null;
+          return clean(current?.innerText ?? "");
+        };
+        if (read()) return { ok: false, reason: "即刻编辑器已有内容，已停止写入" };
+        const editor = boxEl as HTMLElement;
+        editor.focus();
+        const selection = editor.ownerDocument?.getSelection();
+        if (selection && !editor.contains(selection.anchorNode)) {
+          const range = editor.ownerDocument.createRange();
+          range.selectNodeContents(editor);
+          range.collapse(false);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        await new Promise(resolve => setTimeout(resolve, 120));
+        if (read() || editor.isConnected === false) return { ok: false, reason: "即刻编辑器内容已变化，已停止写入" };
+        const data = new DataTransfer();
+        data.setData("text/plain", combined.trimEnd());
+        editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+        const expected = clean(combined);
+        let consecutive = 0;
+        for (let i = 0; i < 12; i++) {
+          await new Promise(resolve => setTimeout(resolve, 250));
+          consecutive = expected && read() === expected ? consecutive + 1 : 0;
+          if (consecutive >= 3) return { ok: true };
+        }
+        return { ok: false, reason: "即刻动态读回不完整，请检查输入框，勿重复分发" };
+      };
+      return pasteOnce();
+    }
+    if (selectors.loginLabel === "微博") {
+      const read = () => {
+        const field = findFirst(collectRoots(root), selectors.bodySelectors) as HTMLTextAreaElement | null;
+        return (field?.value ?? field?.innerText ?? "").replace(/\r\n/g, "\n").trim();
+      };
+      if (read()) return { ok: false, reason: "微博输入框已有内容，已停止写入。请打开空白的「发微博」弹窗后再试" };
+      write(boxEl, combined.trimEnd(), boxEl.tagName !== "TEXTAREA" && boxEl.tagName !== "INPUT");
+      return new Promise<FillResult>(resolve => setTimeout(() => resolve(read() === combined.trim()
+        ? { ok: true } : { ok: false, reason: "微博正文或换行读回异常，请检查，勿重复分发" }), 700));
+    }
+    const isRich = boxEl.tagName !== "TEXTAREA" && boxEl.tagName !== "INPUT";
+    write(boxEl, combined, isRich);
+    return { ok: true };
+  }
+
+  const titleEl = findFirst(roots, selectors.titleSelectors);
+  let bodyEl = findFirst(roots, selectors.bodySelectors, titleEl);
+
+  if (!bodyEl && !selectors.freshArticle) {
+    for (const scope of roots) {
+      if (typeof scope.querySelectorAll !== "function") continue;
+      const editable = Array.from(scope.querySelectorAll("[contenteditable='true'], body.view"));
+      bodyEl = editable.find((node) => node !== titleEl) ?? null;
+      if (bodyEl) break;
+    }
+  }
+  if (!titleEl || !bodyEl) return { ok: false, reason: selectors.missingReason };
+
+  // The live WeChat editor puts its empty hint inside the editable DOM.
+  // Work on a clone so the ProseMirror view and real user text stay intact.
+  const articleText = (el: Element) => {
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return (el as HTMLInputElement).value.trim();
+    const copy = el.cloneNode(true) as Element;
+    for (const hint of Array.from(copy.querySelectorAll(".editor_content_placeholder.ProseMirror-widget[contenteditable='false']"))) {
+      hint.remove();
+    }
+    return (copy.textContent ?? "").replace(/[\s\u200b]/g, "");
+  };
+
+  if (selectors.freshArticle) {
+    const page = new URL(document.URL);
+    if (page.origin !== "https://mp.weixin.qq.com" || page.pathname !== "/cgi-bin/appmsg" ||
+        page.searchParams.get("action") !== "edit" || page.searchParams.has("appmsgid") ||
+        page.searchParams.get("type") !== "10" || page.searchParams.get("isNew") !== "1") {
+      return { ok: false, reason: "已跳过非新建公众号文章，防止覆盖草稿" };
+    }
+    const occupied = (el: Element) =>
+      Boolean(el.querySelector?.("img,video,audio,iframe,svg,canvas,mpvoice,mpvideo,mp-common-videosnap")) ||
+      articleText(el).length > 0;
+    if (occupied(titleEl) || occupied(bodyEl)) return { ok: false, reason: "公众号编辑器已有内容，已停止写入" };
+  }
+  write(titleEl, payload.title, false);
+  if (selectors.freshArticle) (bodyEl as HTMLElement).focus?.();
+  write(bodyEl, payload.markdown, true, payload.html);
+  if (!selectors.freshArticle) return { ok: true };
+
+  // ProseMirror may handle paste asynchronously and replace either node.
+  // Only read after this point: retrying the write can duplicate the article.
+  const verify = async (): Promise<FillResult> => {
+    const compact = (text: string) => text.replace(/[\s\u200b\ufeff]/g, "");
+    let expected = compact(payload.markdown);
+    if (payload.html?.trim()) {
+      const template = document.createElement("template");
+      template.innerHTML = payload.html;
+      expected = compact(template.content.textContent ?? "");
+    }
+    const start = expected.slice(0, 12);
+    const end = expected.slice(-12);
+    let previous = "";
+    let reason = "编辑区未就绪";
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      const currentRoots = collectRoots(root);
+      const title = findFirst(currentRoots, selectors.titleSelectors);
+      const body = findFirst(currentRoots, selectors.bodySelectors, title);
+      if (!title || !body) {
+        reason = "编辑区未就绪";
+        previous = "";
+        continue;
+      }
+      const actual = compact(articleText(body));
+      if (compact(articleText(title)) !== compact(payload.title)) reason = "标题不匹配";
+      else if (expected && !actual) reason = "正文为空";
+      else if (expected && (!actual.includes(start) || !actual.includes(end))) reason = "正文首尾不完整";
+      else {
+        if (attempt >= 2 && previous === actual) return { ok: true };
+        reason = "正文尚未稳定";
+        previous = actual;
+        continue;
+      }
+      previous = "";
+    }
+    return { ok: false, reason: "公众号读回失败（" + reason + "），请检查新建文章，勿重复分发" };
+  };
+  return verify();
+}
+
+export function applyTitleAndBody(payload: FillPayload, root: ParentNode, selectors: RichSelectors): FillResult {
+  const result = fillRichPage({ payload, selectors }, root);
+  if (result instanceof Promise) throw new Error("该编辑器须使用异步填入接口");
+  return result;
+}
+
+export async function injectRich(tabId: number, payload: FillPayload, selectors: RichSelectors, platform: string): Promise<FillResult> {
+  const labels: Record<string, string> = {
+    zhihu: "知乎", juejin: "掘金", weibo: "微博", toutiao: "头条号", jike: "即刻", wechat: "微信公众号",
+  };
+  const label = labels[platform];
+  const redirected = async () => {
+    if (!label) return false;
+    const url = (await chrome.tabs.get(tabId)).url;
+    if (!url) return false;
+    const page = new URL(url);
+    return /\/(signin|login|newlogin|passport|auth)(\/|$)/i.test(page.pathname) ||
+      (platform === "weibo" && page.hostname === "passport.weibo.com") ||
+      (platform === "wechat" && page.pathname === "/") ||
+      (platform === "zhihu" && page.hostname === "www.zhihu.com") ||
+      (platform === "juejin" && page.hostname === "juejin.cn" && page.pathname === "/");
+  };
+  const login = { ok: false as const, reason: "请先登录" + label + "，再重试分发" };
+  const deadline = Date.now() + 20000;
+  let last: FillResult = { ok: false, reason: selectors.missingReason };
+  do {
+    if (await redirected()) return login;
+    try {
+      const [entry] = await chrome.scripting.executeScript({
+        target: { tabId }, world: "MAIN", func: fillRichPage,
+        args: [{ payload, selectors: { ...selectors, loginLabel: label, freshArticle: platform === "wechat" } }],
+      });
+      if (entry?.result) {
+        last = entry.result;
+        if (last.ok || last.reason === login.reason || ((platform === "wechat" || platform === "jike" || platform === "weibo") && last.reason !== selectors.missingReason)) return last;
+      }
+    } catch (error) {
+      if (await redirected()) return login;
+      throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 400));
+  } while (Date.now() < deadline);
+  return last;
+}

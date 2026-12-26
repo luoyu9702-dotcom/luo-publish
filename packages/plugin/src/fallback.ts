@@ -1,14 +1,11 @@
-import type { TFile, Vault } from "obsidian";
+import { normalizePath, type TFile, type Vault } from "obsidian";
 import { draftToPush } from "./status";
 import type { Platform } from "./outbox";
+import { COMPOSE_URLS } from "./platforms";
+import { DEFAULT_OUTBOX_DIR, sanitizeVaultDir } from "./settings";
 
 /** Same editor pages as the extension fillers. Opening one does not publish. */
-export const COMPOSE_URLS: Record<Platform, string> = {
-  x: "https://x.com/compose/post",
-  xiaohongshu: "https://creator.xiaohongshu.com/publish/publish?from=menu&target=image",
-  bilibili: "https://member.bilibili.com/york/read-editor",
-  csdn: "https://mp.csdn.net/mp_blog/creation/editor",
-};
+export { COMPOSE_URLS };
 
 export function composeUrl(platform: Platform): string {
   return COMPOSE_URLS[platform];
@@ -33,11 +30,13 @@ export async function copyAndOpenDraft(
   slug: string,
   platform: Platform,
   io: ClipboardIO,
+  outboxDir = DEFAULT_OUTBOX_DIR,
 ): Promise<{ url: string; text: string }> {
   if (!slug || slug.includes("/") || slug.includes("\\") || slug === "." || slug === "..") {
     throw new Error(`无效的 slug：${slug}`);
   }
-  const draftPath = `raw/outbox/${slug}/${platform}.md`;
+  const base = sanitizeVaultDir(outboxDir, DEFAULT_OUTBOX_DIR);
+  const draftPath = normalizePath(`${base}/${slug}/${platform}.md`);
   const draft = vault.getAbstractFileByPath(draftPath);
   if (!draft) throw new Error(`未找到草稿：${draftPath}`);
   const item = draftToPush(platform, await vault.read(draft as TFile));

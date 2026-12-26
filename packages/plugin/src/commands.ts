@@ -1,20 +1,31 @@
+import { FREE_PLATFORMS } from "./platforms";
+import { hasProFeature, resolveAccessFromData } from "./subscription/client";
 import { Modal, Notice, Plugin, SuggestModal, type App, type TFile } from "obsidian";
 import { recoverPush } from "./fallback";
-import { formatShanghaiStamp, planIngest, type Domain } from "./ingest";
+import { COPY } from "./i18n";
+import { formatShanghaiStamp, planIngest, type Domain, type IngestDirs } from "./ingest";
 import { findIngestedRawPath } from "./ingest-gate";
 import {
   createOutboxFromNote,
   FILLABLE_PLATFORMS,
-  PLATFORMS,
+  STATUS_KEY_LABELS,
   slugFromBasename,
   type Platform,
 } from "./outbox";
-import { autoPublishPlatforms, type AutoPublishSettings } from "./settings";
+import {
+  autoPublishPlatforms,
+  DEFAULT_DOMAINS,
+  loadWorkspace,
+  type AutoPublishSettings,
+  type DomainChoice,
+  type WorkspaceSettings,
+} from "./settings";
 import {
   PLATFORM_CHOICES,
   listOutboxSlugs,
   markPublished,
   pushDraft,
+  readErrors,
   readStatus,
   statusLines,
   suggestPlatforms,
@@ -40,21 +51,16 @@ export const PUBLISH_ALL_COMMAND_NAME = "一键发布";
 export const STATUS_VIEW_COMMAND_ID = "view-distribute-status";
 export const STATUS_VIEW_COMMAND_NAME = "查看分发状态";
 
-export const DOMAIN_CHOICES: { id: Domain; label: string }[] = [
-  { id: "ai-tools", label: "AI 工具" },
-  { id: "ai-agents", label: "AI Agent" },
-  { id: "quant", label: "量化" },
-  { id: "overseas-accounts", label: "海外账号" },
-  { id: "digital-human", label: "数字人" },
-  { id: "inbox", label: "收件箱" },
-];
+export const DOMAIN_CHOICES: DomainChoice[] = [...DEFAULT_DOMAINS];
 
-export function suggestDomains(query: string): Domain[] {
+export function suggestDomains(query: string, choices: readonly DomainChoice[] = DOMAIN_CHOICES): Domain[] {
   const q = query.trim().toLowerCase();
-  return DOMAIN_CHOICES.filter((choice) => {
-    if (!q) return true;
-    return choice.id.toLowerCase().includes(q) || choice.label.toLowerCase().includes(q);
-  }).map((choice) => choice.id);
+  return choices
+    .filter((choice) => {
+      if (!q) return true;
+      return choice.id.toLowerCase().includes(q) || choice.label.toLowerCase().includes(q);
+    })
+    .map((choice) => choice.id);
 }
 
 export function ingestBlockedReason(file: { extension: string } | null): string | null {
@@ -63,8 +69,13 @@ export function ingestBlockedReason(file: { extension: string } | null): string 
   return null;
 }
 
-export async function runIngest(vault: App["vault"], file: TFile, domain: Domain): Promise<void> {
-  const plan = planIngest("", file.path, domain);
+export async function runIngest(
+  vault: App["vault"],
+  file: TFile,
+  domain: Domain,
+  dirs: IngestDirs = {},
+): Promise<void> {
+  const plan = planIngest("", file.path, domain, dirs);
   await copyNote(vault, file, plan.rawDest);
   const ingested = formatShanghaiStamp(new Date()).slice(0, 10);
   const summary = buildSourceSummary({
@@ -73,13 +84,14 @@ export async function runIngest(vault: App["vault"], file: TFile, domain: Domain
     ingested,
   });
   await writeSourceSummary(vault, plan.sourceWikiPath, summary);
-  await appendLog(vault, plan.logLine);
-  await upsertIndex(vault, domain, plan.indexStub);
+  await appendLog(vault, plan.logLine, dirs.wikiDir);
+  await upsertIndex(vault, domain, plan.indexStub, dirs.wikiDir);
 }
 
 class DomainSuggestModal extends SuggestModal<Domain> {
   constructor(
     app: App,
+    private readonly choices: readonly DomainChoice[],
     private readonly onChoose: (domain: Domain) => void,
   ) {
     super(app);
@@ -87,11 +99,11 @@ class DomainSuggestModal extends SuggestModal<Domain> {
   }
 
   getSuggestions(query: string): Domain[] {
-    return suggestDomains(query);
+    return suggestDomains(query, this.choices);
   }
 
   renderSuggestion(value: Domain, el: HTMLElement): void {
-    const label = DOMAIN_CHOICES.find((choice) => choice.id === value)?.label ?? value;
+    const label = this.choices.find((choice) => choice.id === value)?.label ?? value;
     el.setText(`${label} (${value})`);
   }
 
@@ -100,10 +112,15 @@ class DomainSuggestModal extends SuggestModal<Domain> {
   }
 }
 
+async function accessiblePlatforms(plugin: Plugin) {
+  const access = resolveAccessFromData(await plugin.loadData?.());
+  return hasProFeature(access, "pro-platforms") ? FILLABLE_PLATFORMS : FREE_PLATFORMS;
+}
+
 export function registerOutboxCommand(plugin: Plugin): void {
   plugin.addCommand({
     id: OUTBOX_COMMAND_ID,
-    name: OUTBOX_COMMAND_NAME,
+    name: COPY.commands.createOutbox(),
     callback: () => {
       const file = plugin.app.workspace.getActiveFile();
       const blocked = ingestBlockedReason(file);
@@ -111,16 +128,17 @@ export function registerOutboxCommand(plugin: Plugin): void {
         new Notice(blocked ?? "没有打开的笔记");
         return;
       }
-      void createOutboxFromNote(plugin.app.vault, file).then(
-        ({ dir, notes }) => {
+      void (async () => {
+        try {
+          const ws = await loadWorkspace(plugin);
+          const { dir, notes } = await createOutboxFromNote(plugin.app.vault, file, {}, ws.outboxDir, await accessiblePlatforms(plugin), true);
           const message = `已创建分发任务 ${dir}`;
           new Notice(notes.length > 0 ? `${message}\n${notes.join("\n")}` : message);
-        },
-        (err: unknown) => {
+        } catch (err) {
           const message = err instanceof Error ? err.message : "创建分发任务失败";
           new Notice(message);
-        },
-      );
+        }
+      })();
     },
   });
 }
@@ -174,29 +192,36 @@ class PlatformSuggestModal extends SuggestModal<Platform> {
   }
 }
 
-function chooseOutboxTarget(plugin: Plugin, onChoose: (slug: string, platform: Platform) => void): void {
-  const slugs = listOutboxSlugs(plugin.app.vault.getFiles().map((file) => file.path));
+async function chooseOutboxTarget(
+  plugin: Plugin,
+  onChoose: (slug: string, platform: Platform, ws: WorkspaceSettings) => void,
+): Promise<void> {
+  const ws = await loadWorkspace(plugin);
+  const slugs = listOutboxSlugs(
+    plugin.app.vault.getFiles().map((file) => file.path),
+    ws.outboxDir,
+  );
   if (slugs.length === 0) {
     new Notice("没有分发任务");
     return;
   }
   new SlugSuggestModal(plugin.app, slugs, (slug) => {
     new PlatformSuggestModal(plugin.app, (platform) => {
-      onChoose(slug, platform);
+      onChoose(slug, platform, ws);
     }).open();
   }).open();
 }
 
 export function registerFallbackCommand(
   plugin: Plugin,
-  run: (slug: string, platform: Platform) => Promise<void>,
+  run: (slug: string, platform: Platform, outboxDir?: string) => Promise<void>,
 ): void {
   plugin.addCommand({
     id: FALLBACK_COMMAND_ID,
-    name: FALLBACK_COMMAND_NAME,
+    name: COPY.commands.copyOpen(),
     callback: () => {
-      chooseOutboxTarget(plugin, (slug, platform) => {
-        void run(slug, platform).then(
+      void chooseOutboxTarget(plugin, (slug, platform, ws) => {
+        void run(slug, platform, ws.outboxDir).then(
           () => {
             new Notice(`已复制草稿并打开${platformLabel(platform)}创作页`);
           },
@@ -213,14 +238,35 @@ export function registerFallbackCommand(
 export function registerStatusCommands(
   plugin: Plugin,
   endpoint: () => Promise<BridgeEndpoint | null>,
-  fallback?: (slug: string, platform: Platform) => Promise<void>,
+  fallback?: (slug: string, platform: Platform, outboxDir?: string) => Promise<void>,
 ): void {
   plugin.addCommand({
     id: PUSH_COMMAND_ID,
-    name: PUSH_COMMAND_NAME,
+    name: COPY.commands.pushDraft(),
     callback: () => {
-      chooseOutboxTarget(plugin, (slug, platform) => {
+      void chooseOutboxTarget(plugin, (slug, platform, ws) => {
         void (async () => {
+          try {
+            if (!(await accessiblePlatforms(plugin)).includes(platform)) {
+              new Notice("此平台需要 Pro 权限");
+              return;
+            }
+            const vault = plugin.app.vault;
+            const dir = ws.outboxDir + "/" + slug;
+            if (!vault.getAbstractFileByPath(dir + "/" + platform + ".md")) {
+              const status = vault.getAbstractFileByPath(dir + "/status.json");
+              const source = status && JSON.parse(await vault.read(status as TFile))?.source;
+              const file = typeof source === "string" ? vault.getAbstractFileByPath(source) as TFile | null : null;
+              if (!file || file.extension !== "md" || slugFromBasename(file.basename) !== slug) {
+                new Notice("找不到任务原笔记，请打开原笔记后重新创建分发任务");
+                return;
+              }
+              await createOutboxFromNote(vault, file, {}, ws.outboxDir, [platform], true);
+            }
+          } catch (error) {
+            new Notice(String(error));
+            return;
+          }
           if (!fallback) {
             const target = await endpoint();
             if (!target) {
@@ -229,8 +275,14 @@ export function registerStatusCommands(
             }
             try {
               const notes: string[] = [];
-              await pushDraft(plugin.app.vault, slug, platform, target, "filled", false, (collected) =>
-                notes.push(...collected),
+              await pushDraft(
+                plugin.app.vault,
+                slug,
+                platform,
+                target,
+                false,
+                (collected) => notes.push(...collected),
+                ws.outboxDir,
               );
               const message = `已加入浏览器队列 ${slug} / ${platformLabel(platform)}。在扩展中点「拉取并填入」。`;
               new Notice(notes.length > 0 ? `${message}\n${notes.join("\n")}` : message);
@@ -245,11 +297,17 @@ export function registerStatusCommands(
             push: async () => {
               const target = await endpoint();
               if (!target) throw new Error("桥未启动");
-              await pushDraft(plugin.app.vault, slug, platform, target, "filled", false, (collected) =>
-                notes.push(...collected),
+              await pushDraft(
+                plugin.app.vault,
+                slug,
+                platform,
+                target,
+                false,
+                (collected) => notes.push(...collected),
+                ws.outboxDir,
               );
             },
-            fallback: () => fallback(slug, platform),
+            fallback: () => fallback(slug, platform, ws.outboxDir),
           });
           if (!result.ok) {
             new Notice(result.error);
@@ -268,10 +326,10 @@ export function registerStatusCommands(
 
   plugin.addCommand({
     id: PUBLISHED_COMMAND_ID,
-    name: PUBLISHED_COMMAND_NAME,
+    name: COPY.commands.markPublished(),
     callback: () => {
-      chooseOutboxTarget(plugin, (slug, platform) => {
-        void markPublished(plugin.app.vault, slug, platform).then(
+      void chooseOutboxTarget(plugin, (slug, platform, ws) => {
+        void markPublished(plugin.app.vault, slug, platform, ws.outboxDir).then(
           () => {
             new Notice(`已标记发布 ${slug} / ${platformLabel(platform)}`);
           },
@@ -285,23 +343,32 @@ export function registerStatusCommands(
   });
 }
 
-function vaultRootOf(plugin: Plugin): string {
-  const adapter = plugin.app.vault.adapter as { getBasePath?: () => string };
-  return typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
+async function checkIngestRequirement(plugin: Plugin, file: TFile, ws: WorkspaceSettings): Promise<boolean> {
+  if (!ws.enableIngest || !ws.requireIngest) return true;
+  const found = await findIngestedRawPath(plugin.app.vault, file.path, {
+    rawSourcesDir: ws.rawSourcesDir,
+    wikiDir: ws.wikiDir,
+    domains: ws.domains.map((d) => d.id),
+  });
+  if (!found) {
+    new Notice("请先入库当前笔记");
+    return false;
+  }
+  return true;
 }
 
 /** Active note → outbox slug, creating the outbox when it does not exist yet. */
-async function prepareActiveOutbox(plugin: Plugin): Promise<{ slug: string; notes: string[] } | null> {
+async function prepareActiveOutbox(
+  plugin: Plugin,
+  ws: WorkspaceSettings,
+): Promise<{ slug: string; notes: string[]; platforms: readonly Platform[] } | null> {
   const file = plugin.app.workspace.getActiveFile();
   const blocked = ingestBlockedReason(file);
   if (blocked || !file) {
     new Notice(blocked ?? "没有打开的笔记");
     return null;
   }
-  if (!findIngestedRawPath(vaultRootOf(plugin), file.path)) {
-    new Notice("请先入库当前笔记");
-    return null;
-  }
+  if (!(await checkIngestRequirement(plugin, file, ws))) return null;
   let slug: string;
   try {
     slug = slugFromBasename(file.basename);
@@ -310,19 +377,14 @@ async function prepareActiveOutbox(plugin: Plugin): Promise<{ slug: string; note
     new Notice(message);
     return null;
   }
-  const statusPath = `raw/outbox/${slug}/status.json`;
-  const notes: string[] = [];
-  if (!plugin.app.vault.getAbstractFileByPath(statusPath)) {
-    try {
-      const created = await createOutboxFromNote(plugin.app.vault, file);
-      notes.push(...created.notes);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "创建分发任务失败";
-      new Notice(message);
-      return null;
-    }
+  try {
+    const platforms = await accessiblePlatforms(plugin);
+    const { notes } = await createOutboxFromNote(plugin.app.vault, file, {}, ws.outboxDir, platforms, true);
+    return { slug, notes, platforms };
+  } catch (err) {
+    new Notice(err instanceof Error ? err.message : "创建分发任务失败");
+    return null;
   }
-  return { slug, notes };
 }
 
 export function registerDistributeCommand(
@@ -331,7 +393,7 @@ export function registerDistributeCommand(
 ): void {
   plugin.addCommand({
     id: DISTRIBUTE_COMMAND_ID,
-    name: DISTRIBUTE_COMMAND_NAME,
+    name: COPY.commands.distribute(),
     callback: () => distributeActiveNote(plugin, endpoint),
   });
 }
@@ -339,24 +401,35 @@ export function registerDistributeCommand(
 export function registerStatusViewCommand(plugin: Plugin): void {
   plugin.addCommand({
     id: STATUS_VIEW_COMMAND_ID,
-    name: STATUS_VIEW_COMMAND_NAME,
+    name: COPY.commands.viewStatus(),
     callback: () => {
-      const slugs = listOutboxSlugs(plugin.app.vault.getFiles().map((file) => file.path));
-      if (slugs.length === 0) {
-        new Notice("没有分发任务");
-        return;
-      }
-      new SlugSuggestModal(plugin.app, slugs, (slug) => {
-        void readStatus(plugin.app.vault, slug).then(
-          (status) => {
-            new Notice(`${slug}\n${statusLines(status).join("\n")}`);
-          },
-          (err: unknown) => {
-            const message = err instanceof Error ? err.message : "读取分发状态失败";
-            new Notice(message);
-          },
+      void (async () => {
+        const ws = await loadWorkspace(plugin);
+        const slugs = listOutboxSlugs(
+          plugin.app.vault.getFiles().map((file) => file.path),
+          ws.outboxDir,
         );
-      }).open();
+        if (slugs.length === 0) {
+          new Notice("没有分发任务");
+          return;
+        }
+        new SlugSuggestModal(plugin.app, slugs, (slug) => {
+          void (async () => {
+            try {
+              const status = await readStatus(plugin.app.vault, slug, ws.outboxDir);
+              const errors = await readErrors(plugin.app.vault, slug, ws.outboxDir);
+              const lines = statusLines(status);
+              for (const [key, reason] of Object.entries(errors)) {
+                lines.push(`${STATUS_KEY_LABELS[key] ?? key} 失败原因：${reason}`);
+              }
+              new Notice(`${slug}\n${lines.join("\n")}`);
+            } catch (err) {
+              const message = err instanceof Error ? err.message : "读取分发状态失败";
+              new Notice(message);
+            }
+          })();
+        }).open();
+      })();
     },
   });
 }
@@ -365,7 +438,8 @@ async function distributeActiveNote(
   plugin: Plugin,
   endpoint: () => Promise<BridgeEndpoint | null>,
 ): Promise<void> {
-  const prepared = await prepareActiveOutbox(plugin);
+  const ws = await loadWorkspace(plugin);
+  const prepared = await prepareActiveOutbox(plugin, ws);
   if (!prepared) return;
   const { slug, notes: shapingNotes } = prepared;
   let target: BridgeEndpoint | null;
@@ -380,20 +454,23 @@ async function distributeActiveNote(
     new Notice("桥未启动");
     return;
   }
-  const status = await readStatus(plugin.app.vault, slug);
-  const fillable = (Object.keys(status) as string[]).filter((key) =>
-    (FILLABLE_PLATFORMS as readonly string[]).includes(key),
-  );
+  const fillable: Platform[] = [];
   const pushNotes: string[] = [];
-  try {
-    for (const key of fillable) {
-      await pushDraft(plugin.app.vault, slug, key as Platform, target, "queued", false, (collected) =>
-        pushNotes.push(...collected),
-      );
+  const existing = await readStatus(plugin.app.vault, slug, ws.outboxDir);
+  for (const key of prepared.platforms) {
+    if (["queued", "filled", "published", "needs_review"].includes(existing[key] ?? "")) {
+      pushNotes.push(platformLabel(key) + "：已跳过，请在发布中心单独勾选需要重新填入的平台");
+      continue;
     }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "推送失败";
-    new Notice(message);
+    try {
+      await pushDraft(plugin.app.vault, slug, key, target, false, notes => pushNotes.push(...notes), ws.outboxDir);
+      fillable.push(key);
+    } catch (err) {
+      pushNotes.push(platformLabel(key) + "：" + String(err));
+    }
+  }
+  if (!fillable.length) {
+    new Notice(pushNotes.join("\n"));
     return;
   }
   const labels = fillable.map((key) => platformLabel(key as Platform)).join("、");
@@ -425,9 +502,9 @@ export class PublishConfirmModal extends Modal {
   }
 
   onOpen(): void {
+    this.setTitle("一键发布");
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl("h2", { text: "一键发布" });
     for (const line of this.message.split("\n")) {
       contentEl.createEl("p", { text: line });
     }
@@ -453,7 +530,7 @@ export function registerPublishAllCommand(
 ): void {
   plugin.addCommand({
     id: PUBLISH_ALL_COMMAND_ID,
-    name: PUBLISH_ALL_COMMAND_NAME,
+    name: COPY.commands.publishAll(),
     callback: () => publishActiveNote(plugin, endpoint, autoPublishOf),
   });
 }
@@ -469,10 +546,8 @@ async function publishActiveNote(
     new Notice(blocked ?? "没有打开的笔记");
     return;
   }
-  if (!findIngestedRawPath(vaultRootOf(plugin), file.path)) {
-    new Notice("请先入库当前笔记");
-    return;
-  }
+  const ws = await loadWorkspace(plugin);
+  if (!(await checkIngestRequirement(plugin, file, ws))) return;
   let slug: string;
   try {
     slug = slugFromBasename(file.basename);
@@ -481,24 +556,20 @@ async function publishActiveNote(
     new Notice(message);
     return;
   }
-  const statusPath = `raw/outbox/${slug}/status.json`;
-  const existing = plugin.app.vault.getAbstractFileByPath(statusPath);
-  const autoPlatforms = autoPublishPlatforms(await autoPublishOf());
-  // For a task with no auto-publish enabled, stop before creating any task files.
+  const allowed = await accessiblePlatforms(plugin);
+  const autoPlatforms = autoPublishPlatforms(await autoPublishOf()).filter(p => allowed.includes(p));
+  // With no auto-publish platform enabled, stop before creating any task files.
   if (autoPlatforms.length === 0) {
     new Notice("尚未开启自动发布。请在插件设置里打开「自动发布总开关」并勾选平台。");
     return;
   }
-  let shapingNotes: string[] = [];
-  if (!existing) {
-    try {
-      const created = await createOutboxFromNote(plugin.app.vault, file);
-      shapingNotes.push(...created.notes);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "创建分发任务失败";
-      new Notice(message);
-      return;
-    }
+  const shapingNotes: string[] = [];
+  try {
+    const created = await createOutboxFromNote(plugin.app.vault, file, {}, ws.outboxDir, allowed, true);
+    shapingNotes.push(...created.notes);
+  } catch (err) {
+    new Notice(err instanceof Error ? err.message : "创建分发任务失败");
+    return;
   }
   let target: BridgeEndpoint | null;
   try {
@@ -513,32 +584,33 @@ async function publishActiveNote(
     return;
   }
   const bridge: BridgeEndpoint = target;
-  const status = await readStatus(plugin.app.vault, slug);
-  const allFillable = (Object.keys(status) as string[])
-    .filter((key) => (FILLABLE_PLATFORMS as readonly string[]).includes(key))
-    .map((key) => key as Platform);
+  const allFillable = [...allowed];
   const fillPlatforms = allFillable.filter((key) => !autoPlatforms.includes(key));
   new PublishConfirmModal(plugin.app, publishConfirmText(slug, autoPlatforms, fillPlatforms), async () => {
     const pushNotes: string[] = [];
-    try {
-      for (const platform of allFillable) {
+    const queued: Platform[] = [];
+    for (const platform of allFillable) {
+      try {
         await pushDraft(
           plugin.app.vault,
           slug,
           platform,
           bridge,
-          "queued",
           autoPlatforms.includes(platform),
           (collected) => pushNotes.push(...collected),
+          ws.outboxDir,
         );
+        queued.push(platform);
+      } catch (err) {
+        pushNotes.push(platformLabel(platform) + "：" + String(err));
       }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "推送失败";
-      new Notice(message);
+    }
+    if (!queued.length) {
+      new Notice(pushNotes.join("\n"));
       return;
     }
-    const labels = allFillable.map((platform) => platformLabel(platform)).join("、");
-    const autoLabels = autoPlatforms.map((platform) => platformLabel(platform)).join("、");
+    const labels = queued.map(platformLabel).join("、");
+    const autoLabels = queued.filter(p => autoPlatforms.includes(p)).map(platformLabel).join("、");
     const tail = autoLabels ? `${autoLabels} 将由扩展自动发布，其余仅填入草稿。` : "其余仅填入草稿。";
     new Notice(`已加入浏览器队列 ${slug}（${labels}）。${tail}`);
     const allNotes = [...shapingNotes];
@@ -554,7 +626,7 @@ async function publishActiveNote(
 export function registerIngestCommand(plugin: Plugin): void {
   plugin.addCommand({
     id: INGEST_COMMAND_ID,
-    name: INGEST_COMMAND_NAME,
+    name: COPY.commands.ingest(),
     callback: () => {
       const file = plugin.app.workspace.getActiveFile();
       const blocked = ingestBlockedReason(file);
@@ -562,17 +634,27 @@ export function registerIngestCommand(plugin: Plugin): void {
         new Notice(blocked ?? "没有打开的笔记");
         return;
       }
-      new DomainSuggestModal(plugin.app, (domain) => {
-        void runIngest(plugin.app.vault, file, domain).then(
-          () => {
-            new Notice(`已入库 ${file.basename}`);
-          },
-          (err: unknown) => {
-            const message = err instanceof Error ? err.message : "入库失败";
-            new Notice(message);
-          },
-        );
-      }).open();
+      void (async () => {
+        const ws = await loadWorkspace(plugin);
+        if (!ws.enableIngest) {
+          new Notice("知识库归档（入库）当前未启用。你可以直接使用「一键分发」，或在插件设置里开启知识库归档。");
+          return;
+        }
+        new DomainSuggestModal(plugin.app, ws.domains, (domain) => {
+          void runIngest(plugin.app.vault, file, domain, {
+            rawSourcesDir: ws.rawSourcesDir,
+            wikiDir: ws.wikiDir,
+          }).then(
+            () => {
+              new Notice(`已入库 ${file.basename}`);
+            },
+            (err: unknown) => {
+              const message = err instanceof Error ? err.message : "入库失败";
+              new Notice(message);
+            },
+          );
+        }).open();
+      })();
     },
   });
 }

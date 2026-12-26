@@ -54,6 +54,14 @@ describe("log and index text", () => {
       "# 索引\n\n## inbox\n\n- [foo](wiki/sources/foo.md)\n",
     );
   });
+
+  it("joins a prose-titled section instead of starting a duplicate heading", () => {
+    const index =
+      "# 索引\n\n## 示例笔记 examples/\n\n- [库](examples/index.md)\n\n## 概念 concepts/\n\n- [a](concepts/a.md)\n";
+    const next = upsertIndexMarkdown(index, "examples", "- [foo](sources/foo.md)");
+    expect(next.match(/examples\/\n/g)?.length).toBe(1);
+    expect(next.indexOf("- [foo](sources/foo.md)")).toBeLessThan(next.indexOf("## 概念 concepts/"));
+  });
 });
 
 type Stored = { kind: "file"; text?: string; binary?: ArrayBuffer } | { kind: "folder" };

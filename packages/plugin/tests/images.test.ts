@@ -127,7 +127,6 @@ describe("pushDraft with images", () => {
       "foo",
       "xiaohongshu",
       { port: handle.port, token: "secret-token" },
-      "filled",
       false,
       (collected) => notes.push(...collected),
     );
@@ -157,7 +156,6 @@ describe("pushDraft with images", () => {
       "foo",
       "bilibili",
       { port: handle.port, token: "secret-token" },
-      "filled",
       false,
       (collected) => notes.push(...collected),
     );
@@ -181,7 +179,6 @@ describe("pushDraft with images", () => {
       "foo",
       "xiaohongshu",
       { port: handle.port, token: "secret-token" },
-      "filled",
       false,
       (collected) => notes.push(...collected),
     );
@@ -191,4 +188,27 @@ describe("pushDraft with images", () => {
     expect(body.items[0]?.images).toBeUndefined();
     expect(notes).toEqual(["图片不存在，已跳过：img/a.png"]);
   });
+});
+
+it("keeps ordered local images after missing, duplicate and empty files", async () => {
+  const {vault} = fakeVault({
+    "a b.png": {kind:"file", binary: helloBytes},
+    "bad.png": {kind:"file", binary:new ArrayBuffer(0)},
+    "c.png": {kind:"file", binary:helloBytes},
+  });
+  const result = await attachImages(vault, ["missing.png","a%20b.png","a b.png","bad.png","c.png"], "", 2);
+  expect(result.images.map(i=>i.name)).toEqual(["a b.png","c.png"]);
+  expect(result.notes).toHaveLength(2);
+});
+
+it.each(["x","weibo","xiaohongshu","jike"] as const)("sends two wiki images via the local bridge to %s", async platform => {
+  const handle = await startBridge("secret-token");
+  handles.push(handle);
+  const {vault} = fakeVault({"a b.png":{kind:"file",binary:helloBytes},"c.jpg":{kind:"file",binary:helloBytes}});
+  await writeOutbox(vault,"wiki","正文\n\n![[a b.png|300]]\n![[c.jpg]]","标题","",{},undefined,[platform]);
+  await pushDraft(vault,"wiki",platform,{port:handle.port,token:"secret-token"});
+  const r = await fetch("http://127.0.0.1:"+handle.port+"/pending",{headers:{"x-luo-token":"secret-token"}});
+  const {items} = await r.json() as any;
+  expect(items[0].images.map((i:any)=>i.name)).toEqual(["a b.png","c.jpg"]);
+  expect(items[0].markdown.trim()).toBe("正文");
 });

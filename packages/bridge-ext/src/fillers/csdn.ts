@@ -1,8 +1,13 @@
 import { injectFill } from "./inject";
 import type { FillPayload, FillResult } from "./types";
 
-/** CSDN 创作中心写文章页（2026-10 仍是这个入口）。 */
-export const CSDN_EDITOR_URL = "https://mp.csdn.net/mp_blog/creation/editor";
+/**
+ * CSDN Markdown 编辑器。创作中心的富文本编辑器不会解析整段 Markdown，
+ * 代码围栏会变成普通文本、缩进会被 contenteditable 折叠；Markdown 编辑器
+ * 用 CodeMirror 原样保存围栏与缩进，发布时由 CSDN 渲染成代码块。
+ */
+export const CSDN_EDITOR_URL = "https://editor.csdn.net/md/";
+export const CSDN_EDITOR_QUERY = "https://editor.csdn.net/md*";
 
 export function isCsdnEditorUrl(url: string): boolean {
   try {
@@ -109,25 +114,218 @@ export function applyCsdnDraft(payload: FillPayload, root: ParentNode = document
     return { ok: false, reason: "未找到 CSDN 标题或正文编辑区" };
   }
 
-  const paragraphHtml = (text: string): string => {
-    const normalized = text.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
-    const blocks = normalized ? normalized.split(/\n{2,}/) : [""];
-    const esc = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    return blocks.map((block) => `<p>${esc(block).replace(/\n/g, "<br>") || "<br>"}</p>`).join("");
-  };
-  const write = (el: Element, text: string, rich: boolean) => {
-    const node = el as HTMLInputElement &
-      HTMLElement & {
-        CodeMirror?: { setValue(value: string): void };
-        cmView?: { view?: { dispatch(spec: unknown): void; state?: { doc: { length: number } } } };
+  type WriterNode = Element & {
+    value?: string;
+    innerHTML?: string;
+    innerText?: string;
+    CodeMirror?: { setValue(value: string): void; getValue?(): string };
+    cmView?: {
+      view?: {
+        dispatch(spec: unknown): void;
+        state?: { doc: { length: number; toString?(): string } };
       };
-    const parent = node.parentElement as { cmView?: typeof node.cmView } | null;
-    if (node.CodeMirror?.setValue) node.CodeMirror.setValue(text);
+    };
+  };
+
+  const escapeHtml = (value: string): string =>
+    value
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const inlineHtml = (text: string): string => {
+    const codes: string[] = [];
+    let out = text.replace(/`([^`]+)`/g, (_whole, code: string) => {
+      codes.push(`<code>${escapeHtml(code)}</code>`);
+      return `\u0000${codes.length - 1}\u0000`;
+    });
+    out = escapeHtml(out);
+    out = out.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_whole, alt: string, src: string) =>
+      /^https?:\/\//i.test(src) ? `<img src="${src}" alt="${alt}">` : `[图片：${alt || "未命名"}]`,
+    );
+    out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_whole, label: string, href: string) =>
+      /^https?:\/\//i.test(href) ? `<a href="${href}">${label}</a>` : label,
+    );
+    out = out
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/__([^_]+)__/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+      .replace(/(^|[^_])_([^_\n]+)_/g, "$1<em>$2</em>");
+    return out.replace(/\u0000(\d+)\u0000/g, (_whole, index: string) => codes[Number(index)] ?? "");
+  };
+
+  /** Markdown → HTML for the rich editor; a plain paragraph splitter drops headings, lists and code fences. */
+  const markdownHtml = (text: string): string => {
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
+    const out: string[] = [];
+    let paragraph: string[] = [];
+    let list: { tag: "ul" | "ol"; items: string[] } | null = null;
+    let quote: string[] = [];
+    let code: { marker: string; lang: string; lines: string[] } | null = null;
+
+    const flushParagraph = () => {
+      if (paragraph.length === 0) return;
+      out.push(`<p>${paragraph.map(inlineHtml).join("<br>")}</p>`);
+      paragraph = [];
+    };
+    const flushList = () => {
+      if (!list) return;
+      out.push(`<${list.tag}>${list.items.map((item) => `<li>${inlineHtml(item)}</li>`).join("")}</${list.tag}>`);
+      list = null;
+    };
+    const flushQuote = () => {
+      if (quote.length === 0) return;
+      out.push(`<blockquote>${quote.map(inlineHtml).join("<br>")}</blockquote>`);
+      quote = [];
+    };
+    const flushAll = () => {
+      flushParagraph();
+      flushList();
+      flushQuote();
+    };
+
+    for (const line of lines) {
+      const fence = /^\s*(`{3,}|~{3,})\s*([\w#+.-]*)\s*$/.exec(line);
+      if (code) {
+        if (fence && fence[1]?.charAt(0) === code.marker) {
+          const lang = code.lang ? ` class="language-${escapeHtml(code.lang)}"` : "";
+          out.push(`<pre><code${lang}>${escapeHtml(code.lines.join("\n"))}</code></pre>`);
+          code = null;
+        } else {
+          code.lines.push(line);
+        }
+        continue;
+      }
+      if (fence) {
+        flushAll();
+        code = { marker: fence[1]?.charAt(0) ?? "`", lang: fence[2] ?? "", lines: [] };
+        continue;
+      }
+      if (!line.trim()) {
+        flushAll();
+        continue;
+      }
+      const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (heading) {
+        flushAll();
+        const level = heading[1]?.length ?? 1;
+        out.push(`<h${level}>${inlineHtml(heading[2] ?? "")}</h${level}>`);
+        continue;
+      }
+      if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        flushAll();
+        out.push("<hr>");
+        continue;
+      }
+      const quoteLine = /^\s*>\s?(.*)$/.exec(line);
+      if (quoteLine) {
+        flushParagraph();
+        flushList();
+        quote.push(quoteLine[1] ?? "");
+        continue;
+      }
+      const unordered = /^\s*[-*+]\s+(.*)$/.exec(line);
+      const ordered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+      if (unordered || ordered) {
+        flushParagraph();
+        flushQuote();
+        const tag = unordered ? "ul" : "ol";
+        if (!list || list.tag !== tag) {
+          flushList();
+          list = { tag, items: [] };
+        }
+        list.items.push((unordered ?? ordered)?.[1] ?? "");
+        continue;
+      }
+      flushList();
+      flushQuote();
+      paragraph.push(line);
+    }
+    if (code) {
+      const lang = code.lang ? ` class="language-${escapeHtml(code.lang)}"` : "";
+      out.push(`<pre><code${lang}>${escapeHtml(code.lines.join("\n"))}</code></pre>`);
+    }
+    flushAll();
+    return out.join("");
+  };
+
+  const readText = (el: Element): string | null => {
+    const node = el as WriterNode;
+    if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") {
+      return typeof node.value === "string" ? node.value : null;
+    }
+    if (node.CodeMirror?.getValue) {
+      try {
+        return node.CodeMirror.getValue();
+      } catch {
+        return null;
+      }
+    }
+    const parent = node.parentElement as WriterNode | null;
+    const cmDoc = node.cmView?.view?.state?.doc ?? parent?.cmView?.view?.state?.doc;
+    if (cmDoc && typeof cmDoc.toString === "function") {
+      try {
+        return cmDoc.toString();
+      } catch {
+        return null;
+      }
+    }
+    if (typeof node.innerText === "string") return node.innerText;
+    if (typeof node.textContent === "string") return node.textContent;
+    return null;
+  };
+
+  const normalizeText = (value: string): string => value.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim();
+  const isPlaceholder = (value: string): boolean => /^(请输入|在此输入|开始写作|输入标题|写点什么)/.test(value.trim());
+  const probeOf = (line: string): string =>
+    line
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/[`*_>#~-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 16);
+  const probes = payload.markdown
+    .split(/\r?\n/)
+    .map(probeOf)
+    .filter((probe) => probe.length >= 2)
+    .filter((probe, index, all) => all.indexOf(probe) === index);
+  const firstProbe = probes[0];
+  const wantedProbes: string[] = [];
+  if (firstProbe) {
+    wantedProbes.push(firstProbe);
+    const lastProbe = probes[probes.length - 1];
+    if (lastProbe && lastProbe !== firstProbe) wantedProbes.push(lastProbe);
+  }
+  const hasProbes = (value: string): boolean => {
+    if (normalizeText(value) === normalizeText(payload.markdown)) return true;
+    const flat = value.replace(/\s+/g, "");
+    return wantedProbes.every((probe) => flat.includes(probe.replace(/\s+/g, "")));
+  };
+
+  const titleBefore = readText(titleEl);
+  const bodyBefore = readText(bodyEl);
+  const titleTaken =
+    titleBefore !== null &&
+    normalizeText(titleBefore).length > 0 &&
+    !isPlaceholder(titleBefore) &&
+    normalizeText(titleBefore) !== normalizeText(payload.title);
+  const bodyTaken =
+    bodyBefore !== null && normalizeText(bodyBefore).length > 0 && !isPlaceholder(bodyBefore) && !hasProbes(bodyBefore);
+  if (titleTaken || bodyTaken) {
+    return { ok: false, reason: "CSDN 编辑器已有其他内容，请先新建或清空草稿" };
+  }
+
+  const write = (el: Element, text: string, rich: boolean) => {
+    const node = el as WriterNode & HTMLInputElement & HTMLElement;
+    const parent = node.parentElement as { cmView?: WriterNode["cmView"] } | null;
+    const cm5 = typeof node.CodeMirror?.setValue === "function";
+    if (cm5) node.CodeMirror?.setValue(text);
     const view = node.cmView?.view ?? parent?.cmView?.view;
     if (view?.dispatch && view.state?.doc) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
     }
-    const sourceEditor = node.tagName === "PRE" || !!node.CodeMirror;
     if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") {
       const inputCtor = typeof HTMLInputElement === "undefined" ? undefined : HTMLInputElement;
       const areaCtor = typeof HTMLTextAreaElement === "undefined" ? undefined : HTMLTextAreaElement;
@@ -136,12 +334,12 @@ export function applyCsdnDraft(payload: FillPayload, root: ParentNode = document
       if (setter) setter.call(node, text);
       else node.value = text;
     }
-    if (view) {
-      // cmView.dispatch already inserted the text with its newlines.
-    } else if (!rich || sourceEditor) {
+    if (view || cm5) {
+      // CodeMirror owns its DOM; writing textContent here would wipe the editor.
+    } else if (!rich || node.tagName === "PRE") {
       if (node.tagName !== "INPUT" && "textContent" in node) node.textContent = text;
     } else {
-      const html = paragraphHtml(text);
+      const html = markdownHtml(text);
       let written = false;
       const Transfer = typeof DataTransfer === "undefined" ? undefined : DataTransfer;
       const Paste = typeof ClipboardEvent === "undefined" ? undefined : ClipboardEvent;
@@ -163,15 +361,31 @@ export function applyCsdnDraft(payload: FillPayload, root: ParentNode = document
 
   write(titleEl, payload.title, false);
   write(bodyEl, payload.markdown, true);
+
+  const titleAfter = readText(titleEl);
+  if (titleAfter !== null && normalizeText(titleAfter) !== normalizeText(payload.title)) {
+    return { ok: false, reason: "CSDN 标题读回校验失败，可能未写入" };
+  }
+  const bodyAfter = readText(bodyEl);
+  if (bodyAfter !== null) {
+    if (normalizeText(bodyAfter).length === 0) {
+      return { ok: false, reason: "CSDN 正文读回为空，可能未写入" };
+    }
+    if (wantedProbes.length > 0 && !hasProbes(bodyAfter)) {
+      return { ok: false, reason: "CSDN 正文读回校验失败，可能被编辑器改写" };
+    }
+  }
   return { ok: true };
 }
 
 export async function openCsdnEditorTab(tabs: EditorTabs, reuse = true): Promise<number> {
   if (reuse) {
-    const existing = await tabs.query({
-      url: ["https://mp.csdn.net/mp_blog/creation/editor*", "https://editor.csdn.net/md/*"],
-    });
-    const found = existing.find((tab) => tab.id !== undefined && !!tab.url && isCsdnEditorUrl(tab.url));
+    // Only reuse the Markdown editor. Reusing a rich-text draft would paste raw
+    // Markdown into the iframe editor and lose code fences and indentation.
+    const existing = await tabs.query({ url: [CSDN_EDITOR_QUERY] });
+    const found = existing.find(
+      (tab) => tab.id !== undefined && !!tab.url && tab.url.startsWith("https://editor.csdn.net/md"),
+    );
     if (found?.id !== undefined) {
       await tabs.update(found.id, { active: true });
       return found.id;

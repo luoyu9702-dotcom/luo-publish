@@ -84,8 +84,8 @@ note: API text truncated
     });
     const xhs = draftToPush("xiaohongshu", dirty);
     expect(xhs.markdown).not.toMatch(/source:|author:/);
-    expect(xhs.markdown).toContain("#话题");
-    expect(xhs.markdown).toContain("\n\n");
+    expect(xhs.markdown).not.toContain("#话题");
+    expect(xhs.markdown).toContain("28.6 万 Star!");
   });
 
   it("builds four clean drafts from the ingested note", () => {
@@ -102,7 +102,7 @@ note: API text truncated
     expect(xhs.markdown).not.toMatch(/source:|author:|post_id:|created_at:|ingested:/);
     expect(xhs.markdown).toContain("28.6 万 Star!");
     expect(draftToPush("x", drafts.x).markdown).not.toContain("#话题");
-    expect(draftToPush("xiaohongshu", drafts.xiaohongshu).markdown).toContain("#话题");
+    expect(draftToPush("xiaohongshu", drafts.xiaohongshu).markdown).not.toContain("#话题");
   });
 });
 
@@ -143,18 +143,18 @@ describe("platform shaping", () => {
     expect(shaped.markdown).not.toMatch(/[#*`>\[]/);
   });
 
-  it("clamps a 小红书 title at 20 characters and keeps the topic line", () => {
+  it("clamps a 小红书 title at 20 characters without inventing a topic", () => {
     const shaped = shapeDraft("xiaohongshu", "这是一个超过二十个字的长标题用来测试截断行为", "正文\n");
     expect(shaped.title).toBe("这是一个超过二十个字的长标题用来测试截断");
     expect(shaped.title).toHaveLength(20);
     expect(shaped.notes).toEqual(["小红书：标题超过 20 字，已截断"]);
-    expect(shaped.markdown).toBe("正文\n\n#话题\n");
+    expect(shaped.markdown).toBe("正文\n");
   });
 
   it("truncates a 小红书 body at 1000 characters", () => {
     const shaped = shapeDraft("xiaohongshu", "标题", "字".repeat(1200));
-    expect([...shaped.markdown]).toHaveLength(1000 + 6);
-    expect(shaped.markdown.endsWith("#话题\n")).toBe(true);
+    expect([...shaped.markdown.trimEnd()]).toHaveLength(1000);
+    expect(shaped.markdown.endsWith("#话题\n")).toBe(false);
     expect(shaped.notes).toEqual(["小红书：正文超过 1000 字，已截断"]);
   });
 
@@ -180,4 +180,36 @@ describe("platform shaping", () => {
     expect(item.markdown).toBe("");
     expect(item.title).toBe("标题");
   });
+});
+
+it.each(["weibo", "jike", "x"] as const)("cleans callouts from new and existing %s drafts", platform => {
+  for (const prefix of ["> ", ""]) {
+    const result = shapeDraft(platform, "", prefix + "[!TIP] 核心提示\n> 正文\n\n[!TIP](https://example.com)");
+    expect(result.markdown).toBe("核心提示\n正文\n\n!TIP https://example.com\n");
+  }
+});
+
+describe("social post formatting", () => {
+  it("stops X before an incomplete code block and preserves the final sentence", () => {
+    const note = "第一句完整。第二句也完整！\n\n## 示例\n\n\x60\x60\x60ts\nfunction example() {\n" + "return ".repeat(70) + "\n}\n\x60\x60\x60";
+    expect(shapeDraft("x", "标题", note).markdown.trim()).toBe("第一句完整。第二句也完整！");
+  });
+  it("keeps a complete final word and accounts for very long titles", () => {
+    const item = shapeDraft("x", "标题", "hello world ".repeat(60));
+    expect(item.markdown.trim()).toMatch(/(?:hello|world)$/);
+    const long = shapeDraft("x", "标题".repeat(120), "正文");
+    expect(weightedLength(long.title + "\n\n" + long.markdown)).toBeLessThanOrEqual(280);
+  });
+  it("keeps real topics and bullets without a synthetic caption suffix", () => {
+    const raw = "> [!TIP] 提示\n> **重点**\n\n- 一\n- 二\n\n#效率工具 #Obsidian";
+    const caption = shapeDraft("xiaohongshu", "标题", raw).markdown;
+    expect(caption).toBe("提示\n重点\n\n• 一\n• 二\n\n#效率工具 #Obsidian\n");
+    expect(shapeDraft("weibo", "标题", raw).markdown).toBe("提示\n重点\n\n• 一\n• 二\n\n#效率工具# #Obsidian#\n");
+  });
+});
+
+it.each(["xiaohongshu", "weibo"] as const)("keeps code syntax through a %s draft round trip", platform => {
+  const note = "# 标题\n\n\x60\x60\x60js\n  return \x60hello \x24{name}\x60;\n\x60\x60\x60\n\n#工具";
+  const draft = buildOutbox("demo", note, "标题", {}, [platform])[platform]!;
+  expect(publishDraft(platform, draft).markdown).toContain("return \x60hello \x24{name}\x60;");
 });

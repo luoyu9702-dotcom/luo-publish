@@ -100,7 +100,9 @@ describe("Xiaohongshu editor", () => {
         return [longform, publish];
       },
     } as unknown as ParentNode;
-    expect(applyXiaohongshuDraft(payload, root)).toEqual({ ok: true });
+    expect(applyXiaohongshuDraft(payload, root).ok).toBe(false);
+    expect(opened).toBe(false);
+    expect(applyXiaohongshuDraft({ ...payload, images: [] }, root)).toEqual({ ok: true });
     expect(opened).toBe(true);
     expect(title.value).toBe("标题");
     expect(body.innerHTML).toBe("<p>hello #话题</p>");
@@ -147,4 +149,11 @@ describe("Xiaohongshu editor", () => {
     expect(opened).toBe(23);
     expect(created).toEqual([XHS_EDITOR_URL]);
   });
+});
+
+it("cleans caption markup while retaining code and paragraph boundaries", () => {
+  const body = { tagName: "DIV", innerHTML: "" };
+  const root = fakeRoot({ "input[placeholder*='标题']": { tagName: "INPUT" }, ".tiptap.ProseMirror": body }, { n: 0 });
+  applyXiaohongshuDraft({ ...payload, markdown: "**重点**\n\n> [!TIP] 提示\n\n\x60\x60\x60ts\nx ** y\n\x60\x60\x60" }, root);
+  expect(body.innerHTML).toBe("<p>重点</p><p>提示</p><p>x ** y</p>");
 });

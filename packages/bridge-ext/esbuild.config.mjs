@@ -7,6 +7,7 @@ await esbuild.build({
     popup: "src/popup.ts",
   },
   bundle: true,
+  minifyWhitespace: true,
   outdir: "dist",
   format: "iife",
   target: "es2022",
@@ -16,6 +17,9 @@ await esbuild.build({
   logLevel: "info",
 });
 
-mkdirSync("dist", { recursive: true });
+mkdirSync("dist/icons", { recursive: true });
 copyFileSync("manifest.json", "dist/manifest.json");
 copyFileSync("src/popup.html", "dist/popup.html");
+for (const size of [16, 48, 128]) {
+  copyFileSync(`icons/icon${size}.png`, `dist/icons/icon${size}.png`);
+}

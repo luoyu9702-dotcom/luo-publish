@@ -168,10 +168,10 @@ describe("background auto-pull", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("skips an unsupported platform queue item without opening any editor", async () => {
+  it("ignores an unsupported platform queue item without opening any editor", async () => {
     chromeState.store.set("luoPairing", pairing);
     fetchMock.mockImplementation(async () => ({
-      json: async () => pendingBody([{ platform: "mastodon", title: "标题", markdown: "正文" }]),
+      json: async () => pendingBody([{ platform: "unsupported-net", title: "标题", markdown: "正文" }]),
     }));
 
     const mod = await loadBackground();
@@ -293,10 +293,41 @@ describe("background auto-pull", () => {
     );
   });
 
+  it("never auto-publishes CSDN even when a stale queue item says so", async () => {
+    chromeState.store.set("luoPairing", pairing);
+    fetchMock.mockImplementation(async () => ({
+      json: async () =>
+        pendingBody([{ platform: "csdn", title: "标题", markdown: "正文", slug: "demo", autoPublish: true }]),
+    }));
+
+    const mod = await loadBackground();
+    await mod.backgroundReady;
+
+    expect(fills.csdn).toHaveBeenCalledTimes(1);
+    expect(fills.publish).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:43123/report",
+      expect.objectContaining({
+        body: JSON.stringify({ slug: "demo", platform: "csdn", stage: "fill", ok: true }),
+      }),
+    );
+  });
+
   it("leaves the popup poll in place while the popup is open", () => {
     const popup = readFileSync(new URL("../src/popup.ts", import.meta.url), "utf8");
     expect(popup).toContain("setInterval");
     expect(popup).toContain("2000");
     expect(popup).toContain('type: "pending"');
   });
+});
+
+it("rediscovers the paired vault when another token occupies the old port", async () => {
+  chromeState.store.set("luoPairing", { ...pairing, baseUrl: "http://127.0.0.1:27125", port: 27125 });
+  fetchMock.mockImplementation(async (url: string) => ({
+    json: async () => url.includes(":27125/") ? { ok: false, error: "invalid token" }
+      : url.endsWith("/pair") ? { ok: true, port: 27126 } : pendingBody([]),
+  }));
+  const mod = await loadBackground();
+  await mod.backgroundReady;
+  expect(chromeState.store.get("luoPairing")).toMatchObject({ port: 27126, token: pairing.token });
 });

@@ -92,7 +92,7 @@ describe("outbox status", () => {
     expect(suggestPlatforms("公众")).toEqual([]);
     expect(suggestPlatforms("小红")).toEqual(["xiaohongshu"]);
     expect(suggestPlatforms("csdn")).toEqual(["csdn"]);
-    expect(suggestPlatforms("")).toEqual(["x", "xiaohongshu", "bilibili", "csdn"]);
+    expect(suggestPlatforms("")).toEqual(["x", "xiaohongshu", "bilibili", "csdn", "zhihu", "juejin"]);
   });
 
   it("marks one platform published and leaves the others generated", async () => {
@@ -113,7 +113,7 @@ describe("outbox status", () => {
     await expect(markPublished(vault, "missing", "x")).rejects.toThrow(/未找到/);
   });
 
-  it("enqueues on the localhost bridge and marks that platform filled", async () => {
+  it("enqueues on the localhost bridge and marks that platform queued", async () => {
     const handle = await startBridge("secret-token");
     handles.push(handle);
     const { files, vault } = fakeVault();
@@ -124,9 +124,9 @@ describe("outbox status", () => {
     if (unchanged?.kind === "file") expect(JSON.parse(unchanged.text ?? "")).toEqual(initialStatus());
 
     await pushDraft(vault, "demo", "csdn", { port: handle.port, token: "secret-token" });
-    const filled = files.get("raw/outbox/demo/status.json");
-    if (filled?.kind !== "file") throw new Error("missing status");
-    expect(JSON.parse(filled.text ?? "")).toEqual({ ...initialStatus(), csdn: "filled" });
+    const queued = files.get("raw/outbox/demo/status.json");
+    if (queued?.kind !== "file") throw new Error("missing status");
+    expect(JSON.parse(queued.text ?? "")).toEqual({ ...initialStatus(), csdn: "queued" });
 
     const res = await fetch(`http://127.0.0.1:${handle.port}/pending`, {
       headers: { "x-luo-token": "secret-token" },
@@ -179,26 +179,27 @@ describe("draft status enum", () => {
     expect(parseStatus(stored.text ?? "")).toEqual(next);
   });
 
-  it("pushDraft writes queued for the one-click path and filled by default", async () => {
+  it("pushDraft always writes queued; only a fill report writes filled", async () => {
     const handle = await startBridge("secret-token");
     handles.push(handle);
     const { files, vault } = fakeVault();
     await writeOutbox(vault, "demo", "hello", "标题");
     const endpoint = { port: handle.port, token: "secret-token" };
 
-    const queued = await pushDraft(vault, "demo", "xiaohongshu", endpoint, "queued");
+    const queued = await pushDraft(vault, "demo", "xiaohongshu", endpoint);
     expect(queued.xiaohongshu).toBe("queued");
     expect(queued.x).toBe("generated");
 
-    const filled = await pushDraft(vault, "demo", "csdn", endpoint);
-    expect(filled.csdn).toBe("filled");
-    expect(filled.xiaohongshu).toBe("queued");
+    const next = await pushDraft(vault, "demo", "csdn", endpoint);
+    expect(next.csdn).toBe("queued");
+    expect(next.xiaohongshu).toBe("queued");
 
     const stored = files.get("raw/outbox/demo/status.json");
     if (stored?.kind !== "file") throw new Error("missing status");
-    expect(parseStatus(stored.text ?? "")).toEqual(filled);
+    expect(parseStatus(stored.text ?? "")).toEqual(next);
   });
 });
+
 
 describe("status commands", () => {
   it("registers 推送到浏览器草稿 and 标记已发布", () => {
@@ -248,6 +249,8 @@ describe("fill reports", () => {
       xiaohongshu: "generated",
       bilibili: "filled",
       csdn: "published",
+      zhihu: "generated",
+      juejin: "generated",
     });
   });
 
@@ -258,14 +261,14 @@ describe("fill reports", () => {
       "raw/outbox/demo": { kind: "folder" },
       "raw/outbox/demo/status.json": {
         kind: "file",
-        text: `${JSON.stringify({ ...initialStatus(), mastodon: "queued" }, null, 2)}\n`,
+        text: `${JSON.stringify({ ...initialStatus(), wechat: "queued" }, null, 2)}\n`,
       },
     });
     const next = await markPublished(vault, "demo", "x");
     expect(next.x).toBe("published");
     const stored = files.get("raw/outbox/demo/status.json");
     if (stored?.kind !== "file") throw new Error("missing status");
-    expect(JSON.parse(stored.text ?? "")).toEqual({ ...initialStatus(), x: "published", mastodon: "queued" });
+    expect(JSON.parse(stored.text ?? "")).toEqual({ ...initialStatus(), x: "published", wechat: "queued" });
   });
 
   it("renders one status line per platform", async () => {
@@ -277,6 +280,8 @@ describe("fill reports", () => {
       "小红书：已生成",
       "B站专栏：已生成",
       "CSDN：已生成",
+      "知乎：已生成",
+      "掘金：已生成",
     ]);
   });
 });

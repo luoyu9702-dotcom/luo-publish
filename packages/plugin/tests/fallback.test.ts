@@ -54,7 +54,7 @@ describe("compose fallback", () => {
     expect(sources.bilibili).toContain(composeUrl("bilibili"));
     expect(sources.csdn).toContain(composeUrl("csdn"));
     expect(composeUrl("x")).toBe("https://x.com/compose/post");
-    expect(composeUrl("csdn")).toBe("https://mp.csdn.net/mp_blog/creation/editor");
+    expect(composeUrl("csdn")).toBe("https://editor.csdn.net/md/");
   });
 
   it("copies the markdown and keeps a title that is already in the body", () => {

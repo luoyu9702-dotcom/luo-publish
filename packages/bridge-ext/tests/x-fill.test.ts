@@ -92,3 +92,18 @@ describe("X composer", () => {
     expect(created).toEqual([X_COMPOSE_URL]);
   });
 });
+
+it("targets only the X compose dialog when the underlying feed also has an editor", () => {
+  const home = {tagName:"DIV",innerHTML:"original"};
+  const dialog = {tagName:"DIV",innerHTML:""};
+  const root = {querySelector: (s:string) => s === '[role="dialog"]' ? { querySelector: () => dialog } : home};
+  expect(applyXDraft(payload,root as unknown as ParentNode)).toEqual({ok:true});
+  expect(home.innerHTML).toBe("original");
+  expect(dialog.innerHTML).toContain("标题</p><p>hello");
+});
+it("does not replace an occupied X composer", () => {
+  const box = {tagName:"DIV",innerText:"已有草稿",innerHTML:"已有草稿"};
+  const root = fakeRoot({'[data-testid="tweetTextarea_0"]':box},{n:0});
+  expect(applyXDraft(payload,root)).toMatchObject({ok:false});
+  expect(box.innerHTML).toBe("已有草稿");
+});

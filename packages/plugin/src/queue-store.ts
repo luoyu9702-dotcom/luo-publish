@@ -1,12 +1,13 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import path from "path";
 import type { PushImage } from "./images";
-import { PLATFORMS, type Platform } from "./outbox";
+import { ALL_PLATFORMS, type Platform } from "./platforms";
 
 export type QueueItem = {
   platform: Platform;
   title: string;
   markdown: string;
+  html?: string;
   images?: PushImage[];
   slug?: string;
   autoPublish?: boolean;
@@ -19,7 +20,7 @@ export function queueFilePath(pluginDir: string): string {
 }
 
 function isPlatform(value: unknown): value is Platform {
-  return typeof value === "string" && (PLATFORMS as readonly string[]).includes(value);
+  return typeof value === "string" && (ALL_PLATFORMS as readonly string[]).includes(value);
 }
 
 function isSlug(value: unknown): value is string {
@@ -51,6 +52,10 @@ function parseItem(value: unknown): QueueItem | null {
     markdown: record.markdown,
     enqueuedAt: record.enqueuedAt,
   };
+  if (record.html !== undefined) {
+    if (typeof record.html !== "string") return null;
+    item.html = record.html;
+  }
   if (record.images !== undefined) {
     if (!Array.isArray(record.images) || !record.images.every(isPushImage)) return null;
     item.images = record.images as PushImage[];
@@ -106,8 +111,13 @@ export function saveQueue(file: string, items: QueueItem[]): void {
   renameSync(tmp, file);
 }
 
+export class DuplicateDraftError extends Error {}
+
 export function enqueue(file: string, item: QueueItem): void {
   const items = loadQueue(file);
+  const duplicate = item.slug && items.some(existing =>
+    existing.slug === item.slug && existing.platform === item.platform);
+  if (duplicate) throw new DuplicateDraftError("该平台的草稿已在队列中，请等待浏览器拉取");
   items.push(item);
   saveQueue(file, items);
 }

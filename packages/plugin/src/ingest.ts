@@ -1,6 +1,9 @@
-export type Domain =
-  | "ai-tools" | "ai-agents" | "quant"
-  | "overseas-accounts" | "digital-human" | "inbox";
+﻿export type Domain = string;
+
+export type IngestDirs = {
+  rawSourcesDir?: string;
+  wikiDir?: string;
+};
 
 export type IngestPlan = {
   rawDest: string;
@@ -34,12 +37,19 @@ export function formatShanghaiStamp(now: Date): string {
   return `${year}-${month}-${day} ${hour}:${minute}`;
 }
 
-export function planIngest(vaultRoot: string, notePath: string, domain: Domain): IngestPlan {
+function cleanDir(raw: string | undefined, fallback: string): string {
+  const trimmed = (raw ?? "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  return trimmed || fallback;
+}
+
+export function planIngest(_vaultRoot: string, notePath: string, domain: Domain, dirs: IngestDirs = {}): IngestPlan {
   const base = notePath.split(/[/\\]/).pop()!.replace(/\.md$/i, "");
-  const rawDest = `raw/sources/${domain}/${base}.md`;
-  const sourceWikiPath = `wiki/sources/${base}.md`;
+  const rawBase = cleanDir(dirs.rawSourcesDir, "raw/sources");
+  const wikiBase = cleanDir(dirs.wikiDir, "wiki");
+  const rawDest = `${rawBase}/${domain}/${base}.md`;
+  const sourceWikiPath = `${wikiBase}/sources/${base}.md`;
   const stamp = formatShanghaiStamp(new Date());
   const logLine = `## [${stamp} Asia/Shanghai] ingest | ${base}`;
-  const indexStub = `- [${base}](${sourceWikiPath})`;
+  const indexStub = `- [${base}](sources/${base}.md)`;
   return { rawDest, sourceWikiPath, indexStub, logLine };
 }

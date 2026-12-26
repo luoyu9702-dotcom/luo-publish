@@ -39,7 +39,7 @@ type EditorTabs = {
  * - Before either editor exists, the page is only a tab strip. Clicking the exact labels 写长文 and 新的创作
  *   opens the long-form editor. Those clicks are not 发布 and not 下一步.
  */
-export function applyXiaohongshuDraft(payload: FillPayload, root: ParentNode = document): FillResult {
+export function applyXiaohongshuDraft(payload: FillPayload, root: ParentNode = document): FillResult | Promise<FillResult> {
   const titleSelectors = [
     "textarea[placeholder*='输入标题']",
     "textarea[placeholder*='标题']",
@@ -97,7 +97,7 @@ export function applyXiaohongshuDraft(payload: FillPayload, root: ParentNode = d
   let titleEl = first(titleSelectors);
   let bodyEl = first(bodySelectors, titleEl);
   if (!titleEl || !bodyEl) {
-    openLongform();
+    if (!payload.images?.length) openLongform();
     titleEl = first(titleSelectors);
     bodyEl = first(bodySelectors, titleEl);
   }
@@ -105,6 +105,8 @@ export function applyXiaohongshuDraft(payload: FillPayload, root: ParentNode = d
     return { ok: false, reason: "未找到小红书标题或正文编辑区" };
   }
 
+  const read = (el: Element) => ((el as HTMLInputElement).value ?? (el as HTMLElement).innerText ?? el.textContent ?? "").trim();
+  if (read(titleEl) || read(bodyEl)) return { ok: false, reason: "小红书编辑器已有内容，已停止写入" };
   const paragraphHtml = (text: string): string => {
     const normalized = text.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
     const blocks = normalized ? normalized.split(/\n{2,}/) : [""];
@@ -124,7 +126,18 @@ export function applyXiaohongshuDraft(payload: FillPayload, root: ParentNode = d
     if (!rich || node.tagName === "INPUT" || node.tagName === "TEXTAREA") {
       if (node.tagName !== "INPUT" && "textContent" in node) node.textContent = text;
     } else {
-      node.innerHTML = paragraphHtml(text);
+      const html = paragraphHtml(text);
+      if (node.isContentEditable && typeof ClipboardEvent !== "undefined" && typeof DataTransfer !== "undefined" &&
+          typeof node.focus === "function" && !node.textContent?.trim()) {
+        node.focus();
+        const data = new DataTransfer();
+        data.setData("text/plain", text);
+        // Let Tiptap build native paragraphs from the plain text.
+        const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+        node.dispatchEvent(paste);
+        if (paste.defaultPrevented) return;
+      }
+      node.innerHTML = html;
     }
     if (typeof node.dispatchEvent === "function") {
       node.dispatchEvent(new Event("input", { bubbles: true }));
@@ -133,7 +146,30 @@ export function applyXiaohongshuDraft(payload: FillPayload, root: ParentNode = d
   };
 
   write(titleEl, payload.title, false);
-  write(bodyEl, payload.markdown, true);
+  // Preserve code literally, stripping only presentation markup outside fences.
+  let fenced = false;
+  const caption = payload.markdown.split(/\r?\n/).map(line => {
+    if (/^\s*\x60{3}[\w+-]*\s*$/.test(line)) {
+      fenced = !fenced;
+      return "";
+    }
+    if (fenced || /^\s*(?:return|throw|const|let|var)\s+.*[;{}]\s*$/.test(line)) return line;
+    return line.replace(/^>\s*(?:\[![\w-]+\]\s*)?/, "")
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .replace(/\x60([^\x60]+)\x60/g, "$1");
+  }).join("\n").trim();
+  write(bodyEl, caption, true);
+  if (typeof (bodyEl as HTMLElement).focus === "function") {
+    const compact = (s: string) => s.replace(/\s+/g, "");
+    return new Promise<FillResult>(resolve => setTimeout(() => {
+      const title = first(titleSelectors);
+      const body = first(bodySelectors, title);
+      const visible = body && read(body);
+      const ok = title && read(title) === payload.title.trim() && visible &&
+        compact(visible) === compact(caption) && (!caption.includes("\n") || visible.includes("\n"));
+      resolve(ok ? { ok: true } : { ok: false, reason: "小红书正文或换行读回异常，请核对，勿重复分发" });
+    }, 900));
+  }
   return { ok: true };
 }
 

@@ -1,27 +1,33 @@
+import { DuplicateDraftError } from "./queue-store";
 import { randomBytes } from "crypto";
 import http from "http";
+import type { AddressInfo } from "net";
 import { tmpdir } from "os";
 import path from "path";
-import { PLATFORMS, type Platform } from "./outbox";
+import { ALL_PLATFORMS, type Platform } from "./platforms";
 import type { PushImage } from "./images";
 import { drain, enqueue } from "./queue-store";
 
 /**
- * Localhost bridge for the later browser extension.
- * Binds 127.0.0.1 only.
+ * Localhost bridge for the companion browser extension.
+ * Binds 127.0.0.1 only and restricts browser Origin headers to browser extensions.
  * POST /pair { token } → { ok, port }
- * POST /push with X-Luo-Token enqueues { platform, title, markdown, images?, slug?, autoPublish? } onto the plugin-private queue file.
- * 「推送到浏览器草稿」calls that enqueue. The extension does not receive plugin HTTP and does not read the file.
- * GET /pending with X-Luo-Token drains the file and returns the items. A new process with the same path still sees them.
- * POST /report with X-Luo-Token lets the extension report a fill/publish result back; onReport writes it into status.json.
- * The extension pulls while its popup is open, and when the user presses「拉取并填入」.
- * This process does not call the browser and does not publish.
+ * POST /push with X-Luo-Token enqueues { platform, title, markdown, images?, slug?, autoPublish? }.
+ * GET /pending with X-Luo-Token drains the queue and returns the items.
+ * POST /report with X-Luo-Token reports a fill/publish result back; onReport writes it into status.json.
  */
+
+export const BRIDGE_TOKEN_SECRET_ID = "luo-publish-bridge-token";
+export const BRIDGE_PROTOCOL_VERSION = 1;
+export const DEFAULT_BRIDGE_PORT = 27125;
+export const BRIDGE_PORT_SCAN_RANGE = 10;
 
 export type PushItem = {
   platform: Platform;
   title: string;
   markdown: string;
+  /** Optional pre-rendered rich HTML (e.g., inline-CSS WeChat theme output). */
+  html?: string;
   images?: PushImage[];
   slug?: string;
   autoPublish?: boolean;
@@ -44,11 +50,21 @@ export type BridgeHandle = {
 
 export type BridgeOptions = {
   onReport?: (report: FillReport) => void;
+  /** Optional callback returning the latest verified cloud selector rule bundle for GET /rules. */
+  getRules?: () => unknown;
+  /** Preferred TCP port on 127.0.0.1. Tries +1..+9 on conflict, then fails explicitly. */
+  preferredPort?: number;
+};
+
+export type SecretStoreLike = {
+  getSecret(id: string): string | null;
+  setSecret(id: string, secret: string): void;
 };
 
 export type TokenStore = {
   loadData(): Promise<unknown>;
   saveData(data: unknown): Promise<void>;
+  secretStorage?: SecretStoreLike | null;
 };
 
 export type PushValidation =
@@ -79,7 +95,29 @@ function isSlug(value: unknown): value is string {
   );
 }
 
+/**
+ * Prefer Obsidian's SecretStorage (1.11.4+) so the pairing token does not sit in
+ * data.json. Automatically migrates an existing data.json token on first read,
+ * and falls back to data.json on older Obsidian builds.
+ */
 export async function ensureBridgeToken(store: TokenStore): Promise<string> {
+  const secrets = store.secretStorage ?? null;
+  if (secrets) {
+    const storedSecret = secrets.getSecret(BRIDGE_TOKEN_SECRET_ID);
+    if (typeof storedSecret === "string" && storedSecret.length > 0) return storedSecret;
+
+    const data = asRecord(await store.loadData());
+    const legacy = typeof data.bridgeToken === "string" && data.bridgeToken.length > 0 ? data.bridgeToken : null;
+    const bridgeToken = legacy ?? generateToken();
+    secrets.setSecret(BRIDGE_TOKEN_SECRET_ID, bridgeToken);
+    if (legacy) {
+      const rest = { ...data };
+      delete rest.bridgeToken;
+      await store.saveData(rest);
+    }
+    return bridgeToken;
+  }
+
   const data = asRecord(await store.loadData());
   const existing = data.bridgeToken;
   if (typeof existing === "string" && existing.length > 0) return existing;
@@ -89,17 +127,27 @@ export async function ensureBridgeToken(store: TokenStore): Promise<string> {
 }
 
 export async function regenerateBridgeToken(store: TokenStore): Promise<string> {
-  const data = asRecord(await store.loadData());
   const bridgeToken = generateToken();
+  const secrets = store.secretStorage ?? null;
+  const data = asRecord(await store.loadData());
+  if (secrets) {
+    secrets.setSecret(BRIDGE_TOKEN_SECRET_ID, bridgeToken);
+    if ("bridgeToken" in data) {
+      const rest = { ...data };
+      delete rest.bridgeToken;
+      await store.saveData(rest);
+    }
+    return bridgeToken;
+  }
   await store.saveData({ ...data, bridgeToken });
   return bridgeToken;
 }
 
 function isPlatform(value: string): value is Platform {
-  return (PLATFORMS as readonly string[]).includes(value);
+  return (ALL_PLATFORMS as readonly string[]).includes(value);
 }
 
-function checkToken(
+export function checkToken(
   tokenHeader: string | undefined,
   expectedToken: string,
 ): { ok: true } | { ok: false; error: "missing token" | "invalid token" } {
@@ -135,6 +183,10 @@ export function validatePush(input: {
     return { ok: false, error: "invalid body" };
   }
   const item: PushItem = { platform, title: body.title, markdown: body.markdown };
+  if (body.html !== undefined) {
+    if (typeof body.html !== "string") return { ok: false, error: "invalid body" };
+    item.html = body.html;
+  }
   if (body.images !== undefined) {
     if (!Array.isArray(body.images) || !body.images.every(isPushImage)) {
       return { ok: false, error: "invalid body" };
@@ -177,20 +229,33 @@ export function validateReport(input: {
   return { ok: true, report };
 }
 
-function corsHeaders(): Record<string, string> {
+const EXTENSION_ORIGIN_RE = /^(?:chrome-extension|moz-extension|safari-web-extension):\/\/[a-zA-Z0-9_-]+$/;
+// Obsidian's Electron renderer sends `app://obsidian.md` when requestUrl hits 127.0.0.1 in some builds.
+const OBSIDIAN_ORIGIN_RE = /^app:\/\/obsidian\.md$/i;
+
+export function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  return EXTENSION_ORIGIN_RE.test(origin) || OBSIDIAN_ORIGIN_RE.test(origin);
+}
+
+function corsHeaders(origin: string | undefined): Record<string, string> {
+  if (!origin || !isAllowedOrigin(origin)) return {};
   return {
-    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Headers": "Content-Type, X-Luo-Token",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Expose-Headers": "X-Luo-Protocol",
+    Vary: "Origin",
   };
 }
 
-function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+function sendJson(res: http.ServerResponse, status: number, body: unknown, origin?: string): void {
   const json = JSON.stringify(body);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(json),
-    ...corsHeaders(),
+    "X-Luo-Protocol": String(BRIDGE_PROTOCOL_VERSION),
+    ...corsHeaders(origin),
   });
   res.end(json);
 }
@@ -199,13 +264,13 @@ function statusFor(error: string): number {
   return error === "missing token" || error === "invalid token" ? 401 : 400;
 }
 
-function headerToken(value: string | string[] | undefined): string | undefined {
+function headerValue(value: string | string[] | undefined): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** Text routes stay small; /push carries base64 images (4 × 5MB raw ≈ 27MB encoded). */
+/** Text routes stay small; /push carries base64 images (up to 9 images/cards). */
 const DEFAULT_BODY_LIMIT = 1_000_000;
-const PUSH_BODY_LIMIT = 48_000_000;
+const PUSH_BODY_LIMIT = 64_000_000;
 
 function readBody(req: http.IncomingMessage, limit = DEFAULT_BODY_LIMIT): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -225,100 +290,171 @@ function readBody(req: http.IncomingMessage, limit = DEFAULT_BODY_LIMIT): Promis
   });
 }
 
-type BridgeState = { token: string; queuePath: string; port: number; onReport?: (report: FillReport) => void };
+type BridgeState = {
+  token: string;
+  queuePath: string;
+  port: number;
+  onReport?: (report: FillReport) => void;
+  getRules?: () => unknown;
+};
 
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, state: BridgeState): Promise<void> {
+  const origin = headerValue(req.headers.origin);
+  if (!isAllowedOrigin(origin)) {
+    sendJson(res, 403, { ok: false, error: "forbidden origin" });
+    return;
+  }
+
   if (req.method === "OPTIONS") {
-    res.writeHead(204, corsHeaders());
+    res.writeHead(204, corsHeaders(origin));
     res.end();
     return;
   }
-  const path = (req.url ?? "/").split("?")[0];
-  const tokenHeader = headerToken(req.headers["x-luo-token"]);
+  const routePath = (req.url ?? "/").split("?")[0];
+  const tokenHeader = headerValue(req.headers["x-luo-token"]);
 
-  if (req.method === "GET" && path === "/pending") {
+  if (req.method === "GET" && routePath === "/rules") {
     const gate = checkToken(tokenHeader, state.token);
     if (!gate.ok) {
-      sendJson(res, statusFor(gate.error), { ok: false, error: gate.error });
+      sendJson(res, statusFor(gate.error), { ok: false, error: gate.error }, origin);
       return;
     }
-    const items = drain(state.queuePath);
-    sendJson(res, 200, { ok: true, items });
+    const rules = state.getRules ? state.getRules() : null;
+    sendJson(res, 200, { ok: true, rules }, origin);
     return;
   }
 
-  if (req.method !== "POST" || (path !== "/pair" && path !== "/push" && path !== "/report")) {
-    sendJson(res, 404, { ok: false, error: "not found" });
+  if (req.method === "GET" && routePath === "/pending") {
+    const gate = checkToken(tokenHeader, state.token);
+    if (!gate.ok) {
+      sendJson(res, statusFor(gate.error), { ok: false, error: gate.error }, origin);
+      return;
+    }
+    const items = drain(state.queuePath);
+    sendJson(res, 200, { ok: true, items }, origin);
+    return;
+  }
+
+  if (req.method !== "POST" || (routePath !== "/pair" && routePath !== "/push" && routePath !== "/report")) {
+    sendJson(res, 404, { ok: false, error: "not found" }, origin);
     return;
   }
 
   let parsed: unknown = {};
   try {
-    const raw = await readBody(req, path === "/push" ? PUSH_BODY_LIMIT : DEFAULT_BODY_LIMIT);
+    const raw = await readBody(req, routePath === "/push" ? PUSH_BODY_LIMIT : DEFAULT_BODY_LIMIT);
     parsed = raw.trim() ? JSON.parse(raw) : {};
   } catch {
-    sendJson(res, 400, { ok: false, error: "invalid body" });
+    sendJson(res, 400, { ok: false, error: "invalid body" }, origin);
     return;
   }
 
-  if (path === "/pair") {
+  if (routePath === "/pair") {
     const tokenValue = asRecord(parsed).token;
     const token = typeof tokenValue === "string" ? tokenValue.trim() : "";
-    if (!token) {
-      sendJson(res, 401, { ok: false, error: "missing token" });
+    const gate = checkToken(token || undefined, state.token);
+    if (!gate.ok) {
+      sendJson(res, statusFor(gate.error), { ok: false, error: gate.error }, origin);
       return;
     }
-    if (token !== state.token) {
-      sendJson(res, 401, { ok: false, error: "invalid token" });
-      return;
-    }
-    sendJson(res, 200, { ok: true, port: state.port });
+    sendJson(res, 200, { ok: true, port: state.port, protocolVersion: BRIDGE_PROTOCOL_VERSION }, origin);
     return;
   }
 
-  if (path === "/report") {
+  if (routePath === "/report") {
     const result = validateReport({ tokenHeader, expectedToken: state.token, body: parsed });
     if (!result.ok) {
-      sendJson(res, statusFor(result.error), { ok: false, error: result.error });
+      sendJson(res, statusFor(result.error), { ok: false, error: result.error }, origin);
       return;
     }
-    state.onReport?.(result.report);
-    sendJson(res, 200, { ok: true });
+    await state.onReport?.(result.report);
+    sendJson(res, 200, { ok: true }, origin);
     return;
   }
 
   const result = validatePush({ tokenHeader, expectedToken: state.token, body: parsed });
   if (!result.ok) {
-    sendJson(res, statusFor(result.error), { ok: false, error: result.error });
+    sendJson(res, statusFor(result.error), { ok: false, error: result.error }, origin);
     return;
   }
-  enqueue(state.queuePath, { ...result.item, enqueuedAt: new Date().toISOString() });
-  sendJson(res, 200, { ok: true });
+  try {
+    enqueue(state.queuePath, { ...result.item, enqueuedAt: new Date().toISOString() });
+  } catch (error) {
+    if (!(error instanceof DuplicateDraftError)) throw error;
+    sendJson(res, 409, { ok: false, error: error.message }, origin);
+    return;
+  }
+  sendJson(res, 200, { ok: true }, origin);
 }
 
-/** Listen on 127.0.0.1 only. Port 0 asks the OS for a free port. queuePath defaults to a temp file. */
-export function startBridge(token: string, queuePath?: string, options: BridgeOptions = {}): Promise<BridgeHandle> {
-  const state: BridgeState = {
-    token,
-    queuePath: queuePath ?? path.join(tmpdir(), `luo-publish-queue-${randomBytes(8).toString("hex")}.json`),
-    port: 0,
-    onReport: options.onReport,
-  };
-  const server = http.createServer((req, res) => {
-    void handle(req, res, state).catch(() => {
-      if (!res.headersSent) sendJson(res, 500, { ok: false, error: "bridge error" });
-    });
-  });
+function portCandidates(preferredPort: number | undefined): number[] {
+  if (
+    typeof preferredPort !== "number" ||
+    !Number.isInteger(preferredPort) ||
+    preferredPort < 1 ||
+    preferredPort > 65535
+  ) {
+    return [0];
+  }
+  const list: number[] = [];
+  for (let offset = 0; offset < BRIDGE_PORT_SCAN_RANGE; offset++) {
+    const candidate = preferredPort + offset;
+    if (candidate <= 65535) list.push(candidate);
+  }
+  return list;
+}
+
+function listenOnce(server: http.Server, port: number): Promise<AddressInfo> {
   return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    const onError = (err: NodeJS.ErrnoException) => {
+      server.removeListener("listening", onListening);
+      reject(err);
+    };
+    const onListening = () => {
+      server.removeListener("error", onError);
       const addr = server.address();
       if (!addr || typeof addr === "string") {
         reject(new Error("bridge did not bind a TCP port"));
         return;
       }
+      resolve(addr);
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, "127.0.0.1");
+  });
+}
+
+/**
+ * Listen on 127.0.0.1 only. Tries `options.preferredPort` (+ fallback window) when given,
+ * or port 0 (OS-assigned) when omitted. queuePath defaults to a temp file.
+ */
+export async function startBridge(
+  token: string,
+  queuePath?: string,
+  options: BridgeOptions = {},
+): Promise<BridgeHandle> {
+  const state: BridgeState = {
+    token,
+    queuePath: queuePath ?? path.join(tmpdir(), `luo-publish-queue-${randomBytes(8).toString("hex")}.json`),
+    port: 0,
+    onReport: options.onReport,
+    getRules: options.getRules,
+  };
+  const createHttpServer = () =>
+    http.createServer((req, res) => {
+      void handle(req, res, state).catch(() => {
+        if (!res.headersSent) sendJson(res, 500, { ok: false, error: "bridge error" });
+      });
+    });
+
+  let lastError: unknown = null;
+  for (const candidate of portCandidates(options.preferredPort)) {
+    const server = createHttpServer();
+    try {
+      const addr = await listenOnce(server, candidate);
       state.port = addr.port;
-      resolve({
+      return {
         address: addr.address,
         port: addr.port,
         setToken(next: string) {
@@ -330,7 +466,20 @@ export function startBridge(token: string, queuePath?: string, options: BridgeOp
             server.closeAllConnections();
           });
         },
-      });
-    });
-  });
+      };
+    } catch (err) {
+      lastError = err;
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      try {
+        server.close();
+      } catch {
+        // ignore unstarted server close
+      }
+      if (candidate !== 0 && (code === "EADDRINUSE" || code === "EACCES")) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error("本地桥可用端口已耗尽，请在设置中更换首选端口。 " + String(lastError));
 }

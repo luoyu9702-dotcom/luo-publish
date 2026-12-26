@@ -12,23 +12,25 @@ describe("buildOutbox", () => {
     expect(Object.keys(buildOutbox("demo", "hello", "标题"))).toEqual(
       expect.arrayContaining(["x", "xiaohongshu", "bilibili", "csdn"]),
     );
-    expect(Object.keys(buildOutbox("demo", "hello", "标题"))).toHaveLength(4);
+    expect(Object.keys(buildOutbox("demo", "hello", "标题"))).toHaveLength(6);
     expect(initialStatus()).toEqual({
       x: "generated",
       xiaohongshu: "generated",
       bilibili: "generated",
       csdn: "generated",
+      zhihu: "generated",
+      juejin: "generated",
     });
   });
 
-  it("copies the body without a repeated title heading, and adds a 小红书 topic line", () => {
+  it("copies the body without a repeated title heading or invented topic", () => {
     const files = buildOutbox("demo", "hello", "标题");
-    for (const platform of ["x", "xiaohongshu", "bilibili", "csdn"] as const) {
+    for (const platform of ["x", "xiaohongshu", "bilibili", "csdn", "zhihu", "juejin"] as const) {
       expect(files[platform]).toContain(`platform: ${platform}`);
       expect(files[platform]).toContain("hello");
       expect(files[platform]).not.toContain("# 标题");
     }
-    expect(files.xiaohongshu).toContain("#话题");
+    expect(files.xiaohongshu).not.toContain("#话题");
     expect(files.bilibili).not.toContain("#话题");
     expect(files.x).not.toContain("#话题");
   });
@@ -61,6 +63,9 @@ function fakeVault(initial: Record<string, Stored> = {}) {
       const hit = files.get(file.path);
       if (!hit || hit.kind !== "file" || hit.text === undefined) throw new Error(`no text ${file.path}`);
       return hit.text;
+    },
+    getFiles() {
+      return [...files.entries()].filter(([, stored]) => stored.kind === "file").map(([path]) => ({ path }));
     },
   };
   return { files, vault: vault as unknown as Vault };
@@ -119,4 +124,3 @@ describe("writeOutbox", () => {
     });
   });
 });
-
