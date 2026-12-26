@@ -1,6 +1,6 @@
 import { FREE_PLATFORMS } from "./platforms";
 import { hasProFeature, resolveAccessFromData } from "./subscription/client";
-import { Modal, Notice, Plugin, SuggestModal, type App, type TFile } from "obsidian";
+import { Modal, Notice, Plugin, SuggestModal, type App, TFile } from "obsidian";
 import { recoverPush } from "./fallback";
 import { COPY } from "./i18n";
 import { formatShanghaiStamp, planIngest, type Domain, type IngestDirs } from "./ingest";
@@ -255,9 +255,10 @@ export function registerStatusCommands(
             const dir = ws.outboxDir + "/" + slug;
             if (!vault.getAbstractFileByPath(dir + "/" + platform + ".md")) {
               const status = vault.getAbstractFileByPath(dir + "/status.json");
-              const source = status && JSON.parse(await vault.read(status as TFile))?.source;
-              const file = typeof source === "string" ? vault.getAbstractFileByPath(source) as TFile | null : null;
-              if (!file || file.extension !== "md" || slugFromBasename(file.basename) !== slug) {
+              const metadata:unknown = status instanceof TFile ? JSON.parse(await vault.read(status)) : null;
+              const source = metadata && typeof metadata==="object" && "source" in metadata ? metadata.source : null;
+              const file = typeof source === "string" ? vault.getAbstractFileByPath(source) : null;
+              if (!(file instanceof TFile) || file.extension !== "md" || slugFromBasename(file.basename) !== slug) {
                 new Notice("找不到任务原笔记，请打开原笔记后重新创建分发任务");
                 return;
               }
@@ -473,7 +474,7 @@ async function distributeActiveNote(
     new Notice(pushNotes.join("\n"));
     return;
   }
-  const labels = fillable.map((key) => platformLabel(key as Platform)).join("、");
+  const labels = fillable.map((key) => platformLabel(key)).join("、");
   new Notice(`已加入浏览器队列 ${slug}（${labels}）。在扩展中点「拉取并填入」。`);
   const allNotes = [...shapingNotes];
   for (const note of pushNotes) {
@@ -510,7 +511,7 @@ export class PublishConfirmModal extends Modal {
     }
     const buttons = contentEl.createDiv({ cls: "luo-publish-confirm-buttons" });
     buttons.createEl("button", { text: "取消" }).addEventListener("click", () => this.close());
-    buttons.createEl("button", { text: "确认发布", cls: "mod-warning" }).addEventListener("click", () => this.confirm());
+    buttons.createEl("button", { text: "确认发布", cls: "mod-warning" }).addEventListener("click", () => {void this.confirm().catch((e:unknown)=>new Notice(String(e)));});
   }
 
   onClose(): void {

@@ -42,7 +42,7 @@ function showPaired(pairing: PairingState): void {
 }
 
 async function send<T>(message: unknown): Promise<T> {
-  return chrome.runtime.sendMessage(message) as Promise<T>;
+  return chrome.runtime.sendMessage<unknown,T>(message);
 }
 
 async function pull(fromButton: boolean): Promise<void> {

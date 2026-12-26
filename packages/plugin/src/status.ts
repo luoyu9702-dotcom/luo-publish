@@ -1,4 +1,4 @@
-import { normalizePath, requestUrl, type TFile, type Vault } from "obsidian";
+import { normalizePath, requestUrl, TFile, type Vault } from "obsidian";
 import {
   DRAFT_STATE_LABELS,
   KNOWN_STATUS_KEYS,
@@ -97,7 +97,7 @@ export function parseStatus(text: string): StatusJson {
   const record = parsed as Record<string, unknown>;
   const status: StatusJson = {};
   for (const [key, value] of Object.entries(record)) {
-    if (!(KNOWN_STATUS_KEYS as readonly string[]).includes(key)) continue;
+    if (!KNOWN_STATUS_KEYS.includes(key)) continue;
     status[key] = typeof value === "string" && STATES.has(value as DraftState) ? (value as DraftState) : "generated";
   }
   return status;
@@ -112,9 +112,9 @@ async function readStatusFile(
   const base = sanitizeVaultDir(outboxDir, DEFAULT_OUTBOX_DIR);
   const path = normalizePath(`${base}/${slug}/status.json`);
   const file = vault.getAbstractFileByPath(path);
-  if (!file) throw new Error(`未找到分发任务：${slug}`);
-  const text = await vault.read(file as TFile);
-  return { file: file as TFile, status: parseStatus(text) };
+  if (!(file instanceof TFile)) throw new Error(`未找到分发任务：${slug}`);
+  const text = await vault.read(file);
+  return { file, status: parseStatus(text) };
 }
 
 /** Current per-platform states for one task. Throws when the task is missing or unreadable. */
@@ -161,8 +161,9 @@ async function writeState(
   assertStatusKey(key);
   const { file } = await readStatusFile(vault, slug, outboxDir);
   const update = (text: string) => {
-    const record = JSON.parse(text);
-    if (!record || typeof record !== "object" || Array.isArray(record)) throw new Error("分发状态格式无效");
+    const raw: unknown = JSON.parse(text);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("分发状态格式无效");
+    const record = raw as Record<string, unknown>;
     const next: Record<string, unknown> = { ...record, [key]: state };
     // Keep failure reasons per platform; clear them once the platform moves on.
     const errors =
@@ -224,9 +225,9 @@ export async function readErrors(
   assertSlug(slug);
   const base = sanitizeVaultDir(outboxDir, DEFAULT_OUTBOX_DIR);
   const file = vault.getAbstractFileByPath(normalizePath(`${base}/${slug}/status.json`));
-  if (!file) return {};
+  if (!(file instanceof TFile)) return {};
   try {
-    const parsed: unknown = JSON.parse(await vault.read(file as TFile));
+    const parsed: unknown = JSON.parse(await vault.read(file));
     const errors = parsed && typeof parsed === "object" ? (parsed as { errors?: unknown }).errors : undefined;
     if (!errors || typeof errors !== "object" || Array.isArray(errors)) return {};
     const out: Record<string, string> = {};
@@ -248,8 +249,8 @@ async function sourceDirsOf(vault: Vault, slug: string, outboxDir = DEFAULT_OUTB
   const dirs: string[] = [normalizePath(`${base}/${slug}`)];
   try {
     const file = vault.getAbstractFileByPath(normalizePath(`${base}/${slug}/status.json`));
-    if (file) {
-      const parsed: unknown = JSON.parse(await vault.read(file as TFile));
+    if (file instanceof TFile) {
+      const parsed: unknown = JSON.parse(await vault.read(file));
       const source = parsed && typeof parsed === "object" ? (parsed as { source?: unknown }).source : undefined;
       if (typeof source === "string" && source.trim()) {
         const parts = source.split("/");
@@ -293,8 +294,8 @@ export async function pushDraft(
   const base = sanitizeVaultDir(outboxDir, DEFAULT_OUTBOX_DIR);
   const draftPath = normalizePath(`${base}/${slug}/${platform}.md`);
   const draft = vault.getAbstractFileByPath(draftPath);
-  if (!draft) throw new Error(`未找到草稿：${draftPath}`);
-  const item = draftToPush(platform, await vault.read(draft as TFile), slug);
+  if (!(draft instanceof TFile)) throw new Error(`未找到草稿：${draftPath}`);
+  const item = draftToPush(platform, await vault.read(draft), slug);
   let markdown = item.markdown;
   let images: PushItem["images"];
   const meta = platformMeta(platform);

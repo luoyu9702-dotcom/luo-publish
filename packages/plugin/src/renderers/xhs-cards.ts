@@ -505,7 +505,7 @@ export async function rasterizeCardsToPushImages(
     const pngBase64 = await new Promise<string | null>((resolve) => {
       const img = new Image();
       img.onload = () => {
-        const canvas = document.createElement("canvas");
+        const canvas = createEl("canvas");
         canvas.width = 1080;
         canvas.height = 1440;
         const ctx = canvas.getContext("2d");

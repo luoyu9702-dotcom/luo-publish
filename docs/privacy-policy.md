@@ -1,6 +1,6 @@
 # 稿舟 / Gaozhou privacy notice
 
-This notice covers the desktop plugin and the 稿舟 Bridge extension, version 0.5.2.
+This notice covers the desktop plugin and the 稿舟 Bridge extension, version 0.5.3.
 
 The free workflow needs no account with the developer. There is no analytics SDK. The plugin reads your selected notes and attachments and stores drafts, queue data and status files in the current vault. Pairing data is stored in Obsidian SecretStorage where available, otherwise in local plugin data. Keep your vault configuration and pairing token private.
 

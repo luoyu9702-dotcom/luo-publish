@@ -82,7 +82,7 @@ export function applyImageUpload(images: PushImage[], root: ParentNode = documen
     let stable = 0;
     let count = 0;
     for (let i = 0; i < 60; i++) {
-      await new Promise(resolve => setTimeout(resolve, 400));
+      await new Promise(resolve => self.setTimeout(resolve, 400));
       count = previews().length;
       stable = count === images.length ? stable + 1 : 0;
       if (stable >= 4) return { ok: true };

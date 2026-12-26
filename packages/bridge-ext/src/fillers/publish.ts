@@ -87,9 +87,10 @@ function isDisabled(el: Element): boolean {
   }
   const cls = typeof node.className === "string" ? node.className : "";
   if (/\bdisabled\b/i.test(cls) || /\bloading\b/i.test(cls) || /\bspinner\b/i.test(cls)) return true;
-  if (typeof getComputedStyle === "function" && typeof Element !== "undefined" && el instanceof Element) {
+  const view=el.ownerDocument?.defaultView;
+  if (view && el.nodeType === 1) {
     try {
-      if (getComputedStyle(el).pointerEvents === "none") return true;
+      if (view.getComputedStyle(el).pointerEvents === "none") return true;
     } catch {
       // style read can fail on detached nodes; treat as clickable
     }
@@ -204,7 +205,7 @@ export function applyPublishClick(plan: PublishPlan, root: ParentNode = document
 type TabReader = { get(tabId: number): Promise<{ url?: string } | undefined> };
 
 function defaultTabs(): TabReader | undefined {
-  return (globalThis as { chrome?: { tabs?: TabReader } }).chrome?.tabs;
+  return typeof chrome !== "undefined" ? chrome.tabs : undefined;
 }
 
 async function tabUrl(tabId: number, tabs?: TabReader): Promise<string | undefined> {

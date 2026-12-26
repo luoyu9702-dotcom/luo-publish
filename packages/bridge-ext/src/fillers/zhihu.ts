@@ -71,7 +71,7 @@ export function waitForTabComplete(tabId: number, tabs: EditorTabs, timeoutMs = 
     void tabs.get?.(tabId).then((tab) => {
       if (tab.status === "complete") finish();
     });
-    setTimeout(finish, timeoutMs);
+    self.setTimeout(finish, timeoutMs);
   });
 }
 

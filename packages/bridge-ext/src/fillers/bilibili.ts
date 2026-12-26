@@ -74,8 +74,8 @@ export function applyBilibiliDraft(payload: FillPayload, root: ParentNode = docu
       const inputCtor = typeof HTMLInputElement === "undefined" ? undefined : HTMLInputElement;
       const areaCtor = typeof HTMLTextAreaElement === "undefined" ? undefined : HTMLTextAreaElement;
       const Proto = node.tagName === "TEXTAREA" ? areaCtor : inputCtor;
-      const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set : undefined;
-      if (setter) setter.call(node, text);
+      const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set?.bind(node) : undefined;
+      if (setter) setter(text);
       else node.value = text;
     }
     const quill =
@@ -163,7 +163,7 @@ export function waitForTabComplete(tabId: number, tabs: EditorTabs, timeoutMs = 
     void tabs.get?.(tabId).then((tab) => {
       if (tab.status === "complete") finish();
     });
-    setTimeout(finish, timeoutMs);
+    self.setTimeout(finish, timeoutMs);
   });
 }
 

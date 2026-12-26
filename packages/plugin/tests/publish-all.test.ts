@@ -3,7 +3,7 @@ import { tmpdir } from "os";
 import path from "path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openedModals, testNotices, type Plugin, type TFile, type Vault } from "obsidian";
-import { startBridge, type BridgeHandle } from "../src/bridge-server";
+import { type BridgeHandle } from "../src/bridge-server";
 import {
   PUBLISH_ALL_COMMAND_ID,
   PUBLISH_ALL_COMMAND_NAME,
@@ -12,7 +12,7 @@ import {
   registerPublishAllCommand,
 } from "../src/commands";
 import { PLATFORMS } from "../src/outbox";
-import { loadQueue } from "../src/queue-store";
+import {loadQueue,startBridge} from "./vault-queue-fixture";
 import { DEFAULT_AUTO_PUBLISH, type AutoPublishSettings } from "../src/settings";
 import { buildSourceSummary } from "../src/vault-io";
 
@@ -162,7 +162,7 @@ describe("一键发布", () => {
 
     expect(testNotices).toEqual(["请先入库当前笔记"]);
     expect(files.has("raw/outbox/foo/status.json")).toBe(false);
-    expect(loadQueue(queuePath)).toEqual([]);
+    expect((await loadQueue(queuePath))).toEqual([]);
   });
 
   it("stops when no platform has auto-publish on", async () => {
@@ -181,7 +181,7 @@ describe("一键发布", () => {
     expect(testNotices).toEqual(["尚未开启自动发布。请在插件设置里打开「自动发布总开关」并勾选平台。"]);
     expect(openedModals).toHaveLength(0);
     expect(files.has("raw/outbox/foo/status.json")).toBe(false);
-    expect(loadQueue(queuePath)).toEqual([]);
+    expect((await loadQueue(queuePath))).toEqual([]);
   });
 
   it("asks for confirmation, then queues all four platforms with the auto-publish flags", async () => {
@@ -191,12 +191,12 @@ describe("一键发布", () => {
 
     // The outbox exists but nothing is queued until the user confirms.
     expect(files.has("raw/outbox/foo/status.json")).toBe(true);
-    expect(loadQueue(queuePath)).toEqual([]);
+    expect((await loadQueue(queuePath))).toEqual([]);
     expect(openedModals).toHaveLength(1);
 
     await (openedModals[0] as unknown as PublishConfirmModal).confirm();
 
-    const queued = loadQueue(queuePath);
+    const queued = (await loadQueue(queuePath));
     expect(queued.map((item) => item.platform)).toEqual([...PLATFORMS]);
     expect(queued.map((item) => item.autoPublish)).toEqual([true, true, undefined, undefined, undefined, undefined]);
     expect(testNotices[0]).toBe(
@@ -228,7 +228,7 @@ describe("一键发布", () => {
     expect(openedModals).toHaveLength(1);
     await (openedModals[0] as unknown as PublishConfirmModal).close();
 
-    expect(loadQueue(queuePath)).toEqual([]);
+    expect((await loadQueue(queuePath))).toEqual([]);
     expect(testNotices).toEqual([]);
   });
 });

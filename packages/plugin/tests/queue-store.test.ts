@@ -2,8 +2,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startBridge, type BridgeHandle } from "../src/bridge-server";
-import { drain, enqueue, loadQueue, queueFilePath, saveQueue, type QueueItem } from "../src/queue-store";
+import { type BridgeHandle } from "../src/bridge-server";
+import {startBridge,disk,drain,enqueue,loadQueue,saveQueue} from "./vault-queue-fixture";
+import {queueFilePath,type QueueItem} from "../src/queue-store";
 
 const dirs: string[] = [];
 const handles: BridgeHandle[] = [];
@@ -36,52 +37,52 @@ const second: QueueItem = {
 describe("disk queue", () => {
   it("places the file under the plugin data directory", () => {
     expect(queueFilePath("/vault/.obsidian/plugins/luo-publish")).toBe(
-      path.join("/vault/.obsidian/plugins/luo-publish", "data", "push-queue.json"),
+      "/vault/.obsidian/plugins/luo-publish/data/push-queue.json",
     );
   });
 
-  it("enqueues and reloads the same items from the file", () => {
+  it("enqueues and reloads the same items from the file", async () => {
     const file = tempQueueFile();
-    expect(loadQueue(file)).toEqual([]);
-    enqueue(file, first);
-    enqueue(file, second);
-    expect(loadQueue(file)).toEqual([first, second]);
-    saveQueue(file, [second]);
-    expect(loadQueue(file)).toEqual([second]);
+    expect(await loadQueue(file)).toEqual([]);
+    await enqueue(file, first);
+    await enqueue(file, second);
+    expect(await loadQueue(file)).toEqual([first, second]);
+    await saveQueue(file, [second]);
+    expect(await loadQueue(file)).toEqual([second]);
   });
 
-  it("drains every item and leaves the file empty", () => {
+  it("drains every item and leaves the file empty", async () => {
     const file = tempQueueFile();
-    enqueue(file, first);
-    enqueue(file, second);
-    expect(drain(file)).toEqual([first, second]);
-    expect(loadQueue(file)).toEqual([]);
-    expect(drain(file)).toEqual([]);
+    await enqueue(file, first);
+    await enqueue(file, second);
+    expect(await drain(file)).toEqual([first, second]);
+    expect(await loadQueue(file)).toEqual([]);
+    expect(await drain(file)).toEqual([]);
   });
 
-  it("keeps slug and autoPublish and drops an item with a bad slug", () => {
+  it("keeps slug and autoPublish and drops an item with a bad slug", async () => {
     const file = tempQueueFile();
-    enqueue(file, { ...first, slug: "demo", autoPublish: true });
-    enqueue(file, { ...second, slug: "demo" });
-    expect(loadQueue(file)).toEqual([
+    await enqueue(file, { ...first, slug: "demo", autoPublish: true });
+    await enqueue(file, { ...second, slug: "demo" });
+    expect(await loadQueue(file)).toEqual([
       { ...first, slug: "demo", autoPublish: true },
       { ...second, slug: "demo" },
     ]);
 
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, `${JSON.stringify([{ ...second, slug: "../escape" }])}\n`, "utf8");
-    expect(loadQueue(file)).toEqual([]);
+    expect(await loadQueue(file)).toEqual([]);
   });
 
-  it("backs up a corrupt file and starts an empty queue", () => {
+  it("backs up a corrupt file and starts an empty queue", async () => {
     const file = tempQueueFile();
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, "{not json", "utf8");
-    expect(loadQueue(file)).toEqual([]);
+    expect(await loadQueue(file)).toEqual([]);
     expect(readFileSync(`${file}.bak`, "utf8")).toBe("{not json");
-    expect(loadQueue(file)).toEqual([]);
-    enqueue(file, first);
-    expect(loadQueue(file)).toEqual([first]);
+    expect(await loadQueue(file)).toEqual([]);
+    await enqueue(file, first);
+    expect(await loadQueue(file)).toEqual([first]);
   });
 });
 
@@ -99,7 +100,7 @@ describe("bridge queue file", () => {
     await firstServer.stop();
     handles.pop();
 
-    const stored = loadQueue(file);
+    const stored = await loadQueue(file);
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ platform: "bilibili", title: "标题", markdown: "hello" });
     expect(stored[0]?.enqueuedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
@@ -112,6 +113,15 @@ describe("bridge queue file", () => {
     const body = (await pending.json()) as { ok: boolean; items: QueueItem[] };
     expect(body.ok).toBe(true);
     expect(body.items).toEqual(stored);
-    expect(loadQueue(file)).toEqual([]);
+    expect(await loadQueue(file)).toEqual([]);
   });
+});
+
+it("preserves every item across simultaneous requests and a reload",async()=>{
+ const path=tempQueueFile(),queue=disk(path);
+ await Promise.all(Array.from({length:10},(_,i)=>queue.enqueue({...first,slug:"note-"+i})));
+ expect(await disk(path).load()).toHaveLength(10);
+ const [batch]=await Promise.all([queue.drain(),queue.enqueue(second)]);
+ expect(batch).toHaveLength(10);
+ expect(await queue.load()).toEqual([second]);
 });

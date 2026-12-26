@@ -59,7 +59,7 @@ export function applyXDraft(payload: FillPayload, root: ParentNode = document): 
       node.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
       const normalize = (s: string) => s.replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim();
       for (let i = 0; i < 10; i++) {
-        await new Promise(resolve => setTimeout(resolve, 250));
+        await new Promise(resolve => self.setTimeout(resolve, 250));
         const current = scope.querySelector<HTMLElement>(selectors[0]!) ?? node;
         const value = current.innerText ?? "";
         if (i >= 2 && normalize(value) === normalize(text) &&
@@ -79,8 +79,8 @@ export function applyXDraft(payload: FillPayload, root: ParentNode = document): 
     const inputCtor = typeof HTMLInputElement === "undefined" ? undefined : HTMLInputElement;
     const areaCtor = typeof HTMLTextAreaElement === "undefined" ? undefined : HTMLTextAreaElement;
     const Proto = node.tagName === "TEXTAREA" ? areaCtor : inputCtor;
-    const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set : undefined;
-    if (setter) setter.call(node, text);
+    const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set?.bind(node) : undefined;
+    if (setter) setter(text);
     else node.value = text;
   } else {
     const html = paragraphHtml(text);
@@ -125,7 +125,7 @@ export function waitForTabComplete(tabId: number, tabs: EditorTabs, timeoutMs = 
     void tabs.get?.(tabId).then((tab) => {
       if (tab.status === "complete") finish();
     });
-    setTimeout(finish, timeoutMs);
+    self.setTimeout(finish, timeoutMs);
   });
 }
 

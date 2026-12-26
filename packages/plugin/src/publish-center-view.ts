@@ -150,7 +150,7 @@ export class PublishCenterView extends ItemView {
       row.setAttr("data-platform",meta.id);
       if(locked)row.setAttr("data-locked","true");
       const left = row.createEl("label",{ cls: "luo-publish-platform-left" });
-      const cb = left.createEl("input", { type: "checkbox" } as { text?: string; cls?: string }) as unknown as HTMLInputElement;
+      const cb = left.createEl("input", { type: "checkbox" });
       cb.type = "checkbox";
       cb.checked = !locked && this.selected.has(meta.id);
       if(cb.checked)row.setAttr("data-selected","true");
@@ -210,7 +210,7 @@ export class PublishCenterView extends ItemView {
       text: tr(`小红书卡片 · 3:4 · ${slides.length} 张`, `Xiaohongshu 3:4 cards (${slides.length} slides)`),
     });
     const xhsToggleRow = xhsSection.createDiv({ cls: "luo-publish-platform-left" });
-    const xhsCb = xhsToggleRow.createEl("input") as unknown as HTMLInputElement;
+    const xhsCb = xhsToggleRow.createEl("input");
     xhsCb.type = "checkbox";
     xhsCb.checked = this.autoXhsCards;
     xhsCb.addEventListener("change", () => {
@@ -219,13 +219,13 @@ export class PublishCenterView extends ItemView {
     xhsToggleRow.createSpan({
       text: tr("纯文字笔记自动生成配图", "Auto-generate cards when note has no local images"),
     });
-    const xhsSelect = xhsSection.createEl("select") as unknown as HTMLSelectElement;
+    const xhsSelect = xhsSection.createEl("select");
     xhsSelect.setAttr("aria-label",tr("小红书主题","Card theme"));
     const canUseProXhs = hasProFeature(access, "xhs-card-themes");
     for (const theme of XHS_CARD_THEMES) {
       const opt = xhsSelect.createEl("option", {
         text: theme.tier === "pro" && !canUseProXhs ? `${theme.label} (Pro)` : theme.label,
-      }) as unknown as HTMLOptionElement;
+      });
       opt.value = theme.id;
       opt.disabled = theme.tier === "pro" && !canUseProXhs;
       if (theme.id === this.xhsTheme) opt.selected = true;
@@ -240,13 +240,13 @@ export class PublishCenterView extends ItemView {
       cls: "luo-publish-section-title",
       text: tr("公众号排版", "WeChat inline-CSS theme"),
     });
-    const wxSelect = wxSection.createEl("select") as unknown as HTMLSelectElement;
+    const wxSelect = wxSection.createEl("select");
     wxSelect.setAttr("aria-label",tr("公众号主题","WeChat theme"));
     const canUseProWx = hasProFeature(access, "wechat-themes");
     for (const theme of WECHAT_THEMES) {
       const opt = wxSelect.createEl("option", {
         text: theme.tier === "pro" && !canUseProWx ? `${theme.label} (Pro)` : theme.label,
-      }) as unknown as HTMLOptionElement;
+      });
       opt.value = theme.id;
       opt.disabled = theme.tier === "pro" && !canUseProWx;
       if (theme.id === this.wechatTheme) opt.selected = true;
@@ -275,7 +275,7 @@ export class PublishCenterView extends ItemView {
     const runBtn = actions.createEl("button", {
       cls: "mod-cta",
       text: this.busy ? tr("推送中…", "Pushing…") : again ? tr("再次填入所选平台", "Fill selected again") : tr("填入草稿 · "+chosen.length+" 个平台", "Fill drafts · "+chosen.length),
-    }) as unknown as HTMLButtonElement;
+    });
     runBtn.disabled = this.busy || !chosen.length;
     runBtn.addEventListener("click", () => {
       void this.distributeSelected(file, markdown, ws.outboxDir, hasProPlatforms);

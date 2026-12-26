@@ -1,6 +1,5 @@
 import { BOAT_ICON, BOAT_SVG } from "./brand";
-import { join } from "path";
-import { addIcon, Notice, Plugin } from "obsidian";
+import { addIcon, Notice, Plugin, type WorkspaceLeaf } from "obsidian";
 import {
   ensureBridgeToken,
   regenerateBridgeToken,
@@ -21,7 +20,7 @@ import {
 import { copyAndOpenDraft } from "./fallback";
 import { COPY, tr } from "./i18n";
 import type { Platform } from "./outbox";
-import { queueFilePath } from "./queue-store";
+import { DraftQueue,queueFilePath } from "./queue-store";
 import { applyFillReport } from "./status";
 import { loadAutoPublish, loadBridgePort, loadWorkspace } from "./settings";
 import { AccountSettingTab } from "./settings-tab";
@@ -44,12 +43,9 @@ function loadElectronDesktop(): ElectronDesktopModule {
   return require("electron") as ElectronDesktopModule;
 }
 
-function bridgeQueuePath(plugin: Plugin): string {
-  const adapter = plugin.app.vault.adapter as { getBasePath?: () => string };
-  const base = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : "";
-  const configDir = plugin.app.vault.configDir || ".obsidian";
-  const pluginDir = plugin.manifest.dir ?? join(configDir, "plugins", plugin.manifest.id);
-  return queueFilePath(base ? join(base, pluginDir) : pluginDir);
+function bridgeQueue(plugin: Plugin) {
+  const dir=plugin.manifest.dir ?? [plugin.app.vault.configDir, "plugins", plugin.manifest.id].join("/");
+  return new DraftQueue(plugin.app.vault.adapter,queueFilePath(dir));
 }
 
 async function copyText(text: string): Promise<void> {
@@ -165,7 +161,7 @@ export default class LuoPublishPlugin extends Plugin {
         ensureBridgeToken(this.tokenStore()),
         loadBridgePort(this),
       ]);
-      const bridge = await startBridge(token, bridgeQueuePath(this), {
+      const bridge = await startBridge(token, bridgeQueue(this), {
         preferredPort,
         getRules: () => this.cachedRules,
         onReport: (report) => {
@@ -230,7 +226,7 @@ export default class LuoPublishPlugin extends Plugin {
 
   private async activatePublishCenter(): Promise<void> {
     const existing = this.app.workspace.getLeavesOfType(PUBLISH_CENTER_VIEW_TYPE);
-    let leaf = existing[0] ?? null;
+    let leaf: WorkspaceLeaf | null = existing[0] ?? null;
     if (!leaf) {
       leaf = this.app.workspace.getRightLeaf(false);
       if (leaf) {

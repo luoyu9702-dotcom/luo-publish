@@ -1,3 +1,4 @@
+if (typeof self==="undefined") Object.defineProperty(globalThis,"self",{value:globalThis,configurable:true});
 /** Runtime stand-in so Vitest can load modules that reference Obsidian classes. */
 export const testNotices: string[] = [];
 
@@ -257,7 +258,11 @@ export class ItemView {
 
 export class Plugin {}
 
-export class TFile {}
+export class TFile {
+  static [Symbol.hasInstance](v:unknown) {
+    return !!v && typeof v==="object" && "path" in v && !("children" in v) && (!("kind" in v)||v.kind!=="folder");
+  }
+}
 
 export class Vault {}
 

@@ -36,11 +36,11 @@ export function fillRichPage(
 
   function collectRoots(root: ParentNode): ParentNode[] {
     const roots: ParentNode[] = [root];
-    if (typeof root.querySelectorAll === "function") {
+    if ("querySelectorAll" in root) {
       try {
         for (const frame of Array.from(root.querySelectorAll("iframe"))) {
           try {
-            const doc = (frame as HTMLIFrameElement).contentDocument;
+            const doc = frame.contentDocument;
             if (doc) roots.push(doc);
           } catch {
             // Cross-origin iframe; ignore safely
@@ -100,8 +100,8 @@ export function fillRichPage(
       const inputCtor = typeof HTMLInputElement === "undefined" ? undefined : HTMLInputElement;
       const areaCtor = typeof HTMLTextAreaElement === "undefined" ? undefined : HTMLTextAreaElement;
       const Proto = node.tagName === "TEXTAREA" ? areaCtor : inputCtor;
-      const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set : undefined;
-      if (setter) setter.call(node, text);
+      const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set?.bind(node) : undefined;
+      if (setter) setter(text);
       else node.value = text;
     }
     const quill =
@@ -195,7 +195,7 @@ export function fillRichPage(
           selection.removeAllRanges();
           selection.addRange(range);
         }
-        await new Promise(resolve => setTimeout(resolve, 120));
+        await new Promise(resolve => self.setTimeout(resolve, 120));
         if (read() || editor.isConnected === false) return { ok: false, reason: "即刻编辑器内容已变化，已停止写入" };
         const data = new DataTransfer();
         data.setData("text/plain", combined.trimEnd());
@@ -203,7 +203,7 @@ export function fillRichPage(
         const expected = clean(combined);
         let consecutive = 0;
         for (let i = 0; i < 12; i++) {
-          await new Promise(resolve => setTimeout(resolve, 250));
+          await new Promise(resolve => self.setTimeout(resolve, 250));
           consecutive = expected && read() === expected ? consecutive + 1 : 0;
           if (consecutive >= 3) return { ok: true };
         }
@@ -218,7 +218,7 @@ export function fillRichPage(
       };
       if (read()) return { ok: false, reason: "微博输入框已有内容，已停止写入。请打开空白的「发微博」弹窗后再试" };
       write(boxEl, combined.trimEnd(), boxEl.tagName !== "TEXTAREA" && boxEl.tagName !== "INPUT");
-      return new Promise<FillResult>(resolve => setTimeout(() => resolve(read() === combined.trim()
+      return new Promise<FillResult>(resolve => self.setTimeout(() => resolve(read() === combined.trim()
         ? { ok: true } : { ok: false, reason: "微博正文或换行读回异常，请检查，勿重复分发" }), 700));
     }
     const isRich = boxEl.tagName !== "TEXTAREA" && boxEl.tagName !== "INPUT";
@@ -231,7 +231,7 @@ export function fillRichPage(
 
   if (!bodyEl && !selectors.freshArticle) {
     for (const scope of roots) {
-      if (typeof scope.querySelectorAll !== "function") continue;
+      if (!("querySelectorAll" in scope)) continue;
       const editable = Array.from(scope.querySelectorAll("[contenteditable='true'], body.view"));
       bodyEl = editable.find((node) => node !== titleEl) ?? null;
       if (bodyEl) break;
@@ -281,7 +281,7 @@ export function fillRichPage(
     let previous = "";
     let reason = "编辑区未就绪";
     for (let attempt = 0; attempt < 20; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await new Promise(resolve => self.setTimeout(resolve, 250));
       const currentRoots = collectRoots(root);
       const title = findFirst(currentRoots, selectors.titleSelectors);
       const body = findFirst(currentRoots, selectors.bodySelectors, title);
@@ -347,7 +347,7 @@ export async function injectRich(tabId: number, payload: FillPayload, selectors:
       if (await redirected()) return login;
       throw error;
     }
-    await new Promise(resolve => setTimeout(resolve, 400));
+    await new Promise(resolve => self.setTimeout(resolve, 400));
   } while (Date.now() < deadline);
   return last;
 }

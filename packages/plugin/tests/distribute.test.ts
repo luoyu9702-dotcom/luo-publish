@@ -10,10 +10,10 @@ import path from "path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Plugin, TFile, Vault } from "obsidian";
 import { testNotices } from "obsidian";
-import { startBridge, type BridgeHandle } from "../src/bridge-server";
+import { type BridgeHandle } from "../src/bridge-server";
 import { DISTRIBUTE_COMMAND_ID, DISTRIBUTE_COMMAND_NAME, registerDistributeCommand } from "../src/commands";
 import { PLATFORMS, writeOutbox } from "../src/outbox";
-import { loadQueue } from "../src/queue-store";
+import {loadQueue,startBridge} from "./vault-queue-fixture";
 import { buildSourceSummary } from "../src/vault-io";
 
 const handles: BridgeHandle[] = [];
@@ -133,7 +133,7 @@ describe("一键分发", () => {
     await strictHarness.commands[0]?.callback();
     expect(testNotices).toEqual(["请先入库当前笔记"]);
     expect(strict.files.has("raw/outbox/foo/status.json")).toBe(false);
-    expect(loadQueue(queuePath)).toEqual([]);
+    expect((await loadQueue(queuePath))).toEqual([]);
 
     // 2. Default store configuration: un-ingested note distributes out of the box!
     testNotices.splice(0);
@@ -142,7 +142,7 @@ describe("一键分发", () => {
     registerDistributeCommand(directHarness.plugin, async () => ({ port: handle.port, token: "secret-token" }));
     await directHarness.commands[0]?.callback();
     expect(direct.files.has("raw/outbox/foo/status.json")).toBe(true);
-    expect(loadQueue(queuePath)).toHaveLength(PLATFORMS.length);
+    expect((await loadQueue(queuePath))).toHaveLength(PLATFORMS.length);
   });
 
   it("creates a missing outbox, enqueues four platforms on 127.0.0.1, and marks them queued", async () => {
@@ -175,7 +175,7 @@ describe("一键分发", () => {
         source: "Notes/foo.md",
       });
     }
-    const storedQueue = loadQueue(queuePath);
+    const storedQueue = (await loadQueue(queuePath));
     expect(storedQueue.map((item) => item.platform)).toEqual([...PLATFORMS]);
     expect(storedQueue.every((item) => item.title === "标题")).toBe(true);
 
@@ -185,7 +185,7 @@ describe("一键分发", () => {
     const body = (await res.json()) as { ok: boolean; items: Array<{ platform: string }> };
     expect(body.ok).toBe(true);
     expect(body.items.map((item) => item.platform)).toEqual([...PLATFORMS]);
-    expect(loadQueue(queuePath)).toEqual([]);
+    expect((await loadQueue(queuePath))).toEqual([]);
   });
 
   it("reuses an existing outbox instead of overwriting the drafts", async () => {
@@ -212,7 +212,7 @@ describe("一键分发", () => {
     if (status?.kind === "file") {
       expect(JSON.parse(status.text ?? "").x).toBe("queued");
     }
-    expect(loadQueue(queuePath).map((item) => item.title)).toEqual(["旧标题", "旧标题", "旧标题", "旧标题", "旧标题", "旧标题"]);
+    expect((await loadQueue(queuePath)).map((item) => item.title)).toEqual(["旧标题", "旧标题", "旧标题", "旧标题", "旧标题", "旧标题"]);
   });
 });
 
@@ -247,7 +247,7 @@ it("continues after a platform draft cannot be created", async () => {
   const { commands, plugin } = harness(vault, file);
   registerDistributeCommand(plugin, async () => ({ port: handle.port, token: "secret-token" }));
   await commands[0].callback();
-  expect(loadQueue(queue).map(i => i.platform)).toEqual(PLATFORMS.filter(p => p !== "xiaohongshu"));
+  expect((await loadQueue(queue)).map(i => i.platform)).toEqual(PLATFORMS.filter(p => p !== "xiaohongshu"));
   expect(testNotices.join(" ")).toContain("read only");
 });
 

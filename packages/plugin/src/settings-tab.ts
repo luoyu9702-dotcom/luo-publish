@@ -54,6 +54,13 @@ export class AccountSettingTab extends PluginSettingTab {
     super(app, host);
   }
 
+  // Obsidian 1.13+ indexes these actions. Older desktop versions use display().
+  getSettingDefinitions() {
+    return [
+      {name:COPY.settings.subHeading(),aliases:["Pro","License","订阅","授权"],action:()=>this.showSubscription()},
+      {name:COPY.settings.onboardingName(),aliases:["Bridge","配对"],action:()=>this.actions.openWizard?.()},
+    ];
+  }
   display(): void {
     void this.render();
   }
@@ -69,7 +76,7 @@ export class AccountSettingTab extends PluginSettingTab {
       loadAutoPublish(this.host),
       loadBridgePort(this.host),
       loadWorkspace(this.host),
-      this.host.loadData(),
+      this.host.loadData() as Promise<unknown>,
     ]);
     if (seq !== this.renderSeq) return;
 
@@ -312,7 +319,7 @@ export class AccountSettingTab extends PluginSettingTab {
 
     const openUrl = this.actions.openExternal ?? ((url: string) => window.open(url, "_blank"));
     new Setting(containerEl).setName(tr("订单与授权","Orders and access"))
-      .setDesc(tr("公测期间不收款。试用期满后自动回到免费版。","No checkout during beta. The trial returns to Free."))
+      .setDesc(tr("月付 ¥9.90，买断 ¥128。支付待开通，试用期满不扣款。","CNY 9.90 monthly or CNY 128 lifetime. Checkout pending. No automatic billing."))
       .addButton(b=>b.setButtonText(COPY.settings.subPricingBtn()).onClick(()=>openUrl(PRICING_URL)))
       .addButton(b=>b.setButtonText(tr("查看授权","View access")).onClick(()=>new AccessOverview(this.app,rawData).open()));
     const details=containerEl.createEl("details",{cls:"gz-advanced"});

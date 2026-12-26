@@ -1,4 +1,5 @@
-import { createPublicKey, verify } from "crypto";
+import { Buffer } from "node:buffer";
+import { createPublicKey, verify } from "node:crypto";
 
 export type SubscriptionPlan = "monthly" | "yearly" | "lifetime";
 

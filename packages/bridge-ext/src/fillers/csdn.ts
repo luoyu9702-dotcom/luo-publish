@@ -136,7 +136,8 @@ export function applyCsdnDraft(payload: FillPayload, root: ParentNode = document
 
   const inlineHtml = (text: string): string => {
     const codes: string[] = [];
-    let out = text.replace(/`([^`]+)`/g, (_whole, code: string) => {
+    const slots=text.split("\u0000").join("");
+    let out = slots.replace(/`([^`]+)`/g, (_whole, code: string) => {
       codes.push(`<code>${escapeHtml(code)}</code>`);
       return `\u0000${codes.length - 1}\u0000`;
     });
@@ -152,7 +153,7 @@ export function applyCsdnDraft(payload: FillPayload, root: ParentNode = document
       .replace(/__([^_]+)__/g, "<strong>$1</strong>")
       .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
       .replace(/(^|[^_])_([^_\n]+)_/g, "$1<em>$2</em>");
-    return out.replace(/\u0000(\d+)\u0000/g, (_whole, index: string) => codes[Number(index)] ?? "");
+    return out.split("\u0000").map((part,i)=>i%2 ? codes[Number(part)] ?? "" : part).join("");
   };
 
   /** Markdown → HTML for the rich editor; a plain paragraph splitter drops headings, lists and code fences. */
@@ -330,8 +331,8 @@ export function applyCsdnDraft(payload: FillPayload, root: ParentNode = document
       const inputCtor = typeof HTMLInputElement === "undefined" ? undefined : HTMLInputElement;
       const areaCtor = typeof HTMLTextAreaElement === "undefined" ? undefined : HTMLTextAreaElement;
       const Proto = node.tagName === "TEXTAREA" ? areaCtor : inputCtor;
-      const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set : undefined;
-      if (setter) setter.call(node, text);
+      const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set?.bind(node) : undefined;
+      if (setter) setter(text);
       else node.value = text;
     }
     if (view || cm5) {
@@ -428,7 +429,7 @@ export function waitForTabComplete(tabId: number, tabs: EditorTabs, timeoutMs = 
     void tabs.get?.(tabId).then((tab) => {
       if (tab.status === "complete") finish();
     });
-    setTimeout(finish, timeoutMs);
+    self.setTimeout(finish, timeoutMs);
   });
 }
 

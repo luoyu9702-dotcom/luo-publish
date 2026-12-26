@@ -1,3 +1,5 @@
+// Model the browser global shared by worker scripts and injected page scripts.
+Object.defineProperty(globalThis,"self",{value:globalThis,configurable:true});
 import { DOMParser } from "linkedom";
 
 Object.defineProperty(globalThis, "DOMParser", { value: DOMParser, configurable: true });

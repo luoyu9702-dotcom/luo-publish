@@ -40,7 +40,7 @@ export function injectAction<P>(
       } catch (err) {
         last = { ok: false, reason: err instanceof Error ? err.message : fallback };
       }
-      await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+      await new Promise((resolve) => self.setTimeout(resolve, RETRY_MS));
     }
     return last;
   };

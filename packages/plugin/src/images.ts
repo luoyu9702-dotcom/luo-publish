@@ -1,4 +1,4 @@
-import { normalizePath, type TFile, type Vault } from "obsidian";
+import { normalizePath, TFile, type Vault } from "obsidian";
 
 /** One uploaded image: base64 payload ready for the browser extension. */
 export type PushImage = { name: string; mime: string; data: string };
@@ -39,7 +39,7 @@ export function resolveImagePath(vault: Vault, rawPath: string, baseDir: string 
   }
   for (const candidate of candidates) {
     const file = vault.getAbstractFileByPath(normalizePath(candidate));
-    if (file && typeof (file as TFile).extension === "string") return file as TFile;
+    if (file instanceof TFile && typeof file.extension === "string") return file;
   }
   return null;
 }

@@ -70,7 +70,8 @@ async function ensureParentFolders(vault: Vault, filePath: string): Promise<void
 }
 
 function asFile(value: { path: string }): TFile {
-  return value as TFile;
+  if (!(value instanceof TFile)) throw new Error("Expected a file, found a folder");
+  return value;
 }
 
 /** Copy note bytes. Refuses to overwrite an existing raw file. */

@@ -1,12 +1,12 @@
 import { DuplicateDraftError } from "./queue-store";
-import { randomBytes } from "crypto";
-import http from "http";
-import type { AddressInfo } from "net";
-import { tmpdir } from "os";
-import path from "path";
+import { randomBytes } from "node:crypto";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { Buffer } from "node:buffer";
+
 import { ALL_PLATFORMS, type Platform } from "./platforms";
 import type { PushImage } from "./images";
-import { drain, enqueue } from "./queue-store";
+import { DraftQueue } from "./queue-store";
 
 /**
  * Localhost bridge for the companion browser extension.
@@ -49,7 +49,7 @@ export type BridgeHandle = {
 };
 
 export type BridgeOptions = {
-  onReport?: (report: FillReport) => void;
+  onReport?: (report: FillReport) => void | Promise<void>;
   /** Optional callback returning the latest verified cloud selector rule bundle for GET /rules. */
   getRules?: () => unknown;
   /** Preferred TCP port on 127.0.0.1. Tries +1..+9 on conflict, then fails explicitly. */
@@ -292,9 +292,9 @@ function readBody(req: http.IncomingMessage, limit = DEFAULT_BODY_LIMIT): Promis
 
 type BridgeState = {
   token: string;
-  queuePath: string;
+  queue: DraftQueue;
   port: number;
-  onReport?: (report: FillReport) => void;
+  onReport?: (report: FillReport) => void | Promise<void>;
   getRules?: () => unknown;
 };
 
@@ -330,7 +330,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, state
       sendJson(res, statusFor(gate.error), { ok: false, error: gate.error }, origin);
       return;
     }
-    const items = drain(state.queuePath);
+    const items = await state.queue.drain();
     sendJson(res, 200, { ok: true, items }, origin);
     return;
   }
@@ -378,7 +378,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, state
     return;
   }
   try {
-    enqueue(state.queuePath, { ...result.item, enqueuedAt: new Date().toISOString() });
+    await state.queue.enqueue({ ...result.item, enqueuedAt: new Date().toISOString() });
   } catch (error) {
     if (!(error instanceof DuplicateDraftError)) throw error;
     sendJson(res, 409, { ok: false, error: error.message }, origin);
@@ -406,9 +406,9 @@ function portCandidates(preferredPort: number | undefined): number[] {
 
 function listenOnce(server: http.Server, port: number): Promise<AddressInfo> {
   return new Promise((resolve, reject) => {
-    const onError = (err: NodeJS.ErrnoException) => {
+    const onError = (err: Error) => {
       server.removeListener("listening", onListening);
-      reject(err);
+      reject(err instanceof Error ? err : new Error(String(err)));
     };
     const onListening = () => {
       server.removeListener("error", onError);
@@ -427,16 +427,16 @@ function listenOnce(server: http.Server, port: number): Promise<AddressInfo> {
 
 /**
  * Listen on 127.0.0.1 only. Tries `options.preferredPort` (+ fallback window) when given,
- * or port 0 (OS-assigned) when omitted. queuePath defaults to a temp file.
+ * or port 0 (OS-assigned) when omitted. the queue defaults to memory for isolated tests.
  */
 export async function startBridge(
   token: string,
-  queuePath?: string,
+  queue: DraftQueue = new DraftQueue(),
   options: BridgeOptions = {},
 ): Promise<BridgeHandle> {
   const state: BridgeState = {
     token,
-    queuePath: queuePath ?? path.join(tmpdir(), `luo-publish-queue-${randomBytes(8).toString("hex")}.json`),
+    queue,
     port: 0,
     onReport: options.onReport,
     getRules: options.getRules,
@@ -462,14 +462,14 @@ export async function startBridge(
         },
         stop() {
           return new Promise((done, fail) => {
-            server.close((err) => (err ? fail(err) : done()));
+            server.close((err) => (err ? fail(new Error(err.message)) : done()));
             server.closeAllConnections();
           });
         },
       };
     } catch (err) {
       lastError = err;
-      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      const code = err instanceof Error && "code" in err ? err.code : undefined;
       try {
         server.close();
       } catch {

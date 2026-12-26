@@ -1,4 +1,4 @@
-import { normalizePath, type TFile, type Vault } from "obsidian";
+import { normalizePath, TFile, type Vault } from "obsidian";
 import { draftToPush } from "./status";
 import type { Platform } from "./outbox";
 import { COMPOSE_URLS } from "./platforms";
@@ -38,8 +38,8 @@ export async function copyAndOpenDraft(
   const base = sanitizeVaultDir(outboxDir, DEFAULT_OUTBOX_DIR);
   const draftPath = normalizePath(`${base}/${slug}/${platform}.md`);
   const draft = vault.getAbstractFileByPath(draftPath);
-  if (!draft) throw new Error(`未找到草稿：${draftPath}`);
-  const item = draftToPush(platform, await vault.read(draft as TFile));
+  if (!(draft instanceof TFile)) throw new Error(`未找到草稿：${draftPath}`);
+  const item = draftToPush(platform, await vault.read(draft));
   const text = clipboardText(item.title, item.markdown);
   const url = composeUrl(platform);
   await io.copy(text);

@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "crypto";
-import { hostname, platform as osPlatform } from "os";
+import { createHash, randomBytes } from "node:crypto";
+import { hostname, platform as osPlatform } from "node:os";
 import { requestUrl } from "obsidian";
 import type { DataStore } from "../settings";
 import {

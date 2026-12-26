@@ -32,7 +32,7 @@ function waitTab(tabId: number, tabs: EditorTabs, timeoutMs = 15000): Promise<vo
     void tabs.get?.(tabId).then((tab) => {
       if (tab.status === "complete") finish();
     });
-    setTimeout(finish, timeoutMs);
+    self.setTimeout(finish, timeoutMs);
   });
 }
 
@@ -66,7 +66,7 @@ export async function openWechatArticle(tabs: EditorTabs): Promise<number> {
       await tabs.create({ url: home, active: true });
     }
     for (let attempt = 0; attempt < 24 && !sessions.size; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await new Promise(resolve => self.setTimeout(resolve, 500));
       sessions = wechatSessions(await query());
     }
     if (!sessions.size) throw new Error("未检测到公众号后台会话，请在已打开的微信公众平台确认登录并进入后台后重试");

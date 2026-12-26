@@ -1,5 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
-import path from "path";
+import type { DataAdapter } from "obsidian";
 import type { PushImage } from "./images";
 import { ALL_PLATFORMS, type Platform } from "./platforms";
 
@@ -16,7 +15,7 @@ export type QueueItem = {
 
 /** Plugin-private queue. The extension never reads this file. */
 export function queueFilePath(pluginDir: string): string {
-  return path.join(pluginDir, "data", "push-queue.json");
+  return pluginDir.replace(/\\/g,"/").replace(/\/+$/,"")+"/data/push-queue.json";
 }
 
 function isPlatform(value: unknown): value is Platform {
@@ -58,7 +57,7 @@ function parseItem(value: unknown): QueueItem | null {
   }
   if (record.images !== undefined) {
     if (!Array.isArray(record.images) || !record.images.every(isPushImage)) return null;
-    item.images = record.images as PushImage[];
+    item.images = record.images;
   }
   if (record.slug !== undefined) {
     if (!isSlug(record.slug)) return null;
@@ -71,60 +70,65 @@ function parseItem(value: unknown): QueueItem | null {
   return item;
 }
 
-function resetCorrupt(file: string, raw: string): QueueItem[] {
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(`${file}.bak`, raw, "utf8");
-  writeFileSync(file, "[]\n", "utf8");
-  return [];
-}
-
-export function loadQueue(file: string): QueueItem[] {
-  let raw: string;
-  try {
-    raw = readFileSync(file, "utf8");
-  } catch (err) {
-    const code = err && typeof err === "object" && "code" in err ? (err as { code?: string }).code : undefined;
-    if (code === "ENOENT") return [];
-    throw err;
-  }
-  if (!raw.trim()) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return resetCorrupt(file, raw);
-  }
-  if (!Array.isArray(parsed)) return resetCorrupt(file, raw);
-  const items: QueueItem[] = [];
-  for (const entry of parsed) {
-    const item = parseItem(entry);
-    if (!item) return resetCorrupt(file, raw);
-    items.push(item);
-  }
-  return items;
-}
-
-export function saveQueue(file: string, items: QueueItem[]): void {
-  mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(items, null, 2)}\n`, "utf8");
-  renameSync(tmp, file);
-}
-
 export class DuplicateDraftError extends Error {}
 
-export function enqueue(file: string, item: QueueItem): void {
-  const items = loadQueue(file);
-  const duplicate = item.slug && items.some(existing =>
-    existing.slug === item.slug && existing.platform === item.platform);
-  if (duplicate) throw new DuplicateDraftError("该平台的草稿已在队列中，请等待浏览器拉取");
-  items.push(item);
-  saveQueue(file, items);
-}
+export type QueueStorage = Pick<DataAdapter,"exists"|"read"|"write"|"mkdir"|"process">;
 
-/** Return every queued draft and clear the file. */
-export function drain(file: string): QueueItem[] {
-  const items = loadQueue(file);
-  saveQueue(file, []);
-  return items;
+/** Serialize competing pushes and pulls so that a drain cannot lose a concurrent push. */
+export class DraftQueue {
+  private tail:Promise<void> = Promise.resolve();
+  private memory:QueueItem[] = [];
+  constructor(private readonly storage?:QueueStorage, private readonly file = "push-queue.json") {}
+
+  private transaction<T>(run:()=>Promise<T>):Promise<T>{
+    const next=this.tail.then(run);
+    this.tail=next.then(()=>undefined,()=>undefined);
+    return next;
+  }
+
+  private async read():Promise<QueueItem[]> {
+    const store=this.storage;
+    if (!store) return this.memory.slice();
+    if (!await store.exists(this.file)) return [];
+    const raw=await store.read(this.file);
+    if (!raw.trim()) return [];
+    try{
+      const parsed:unknown=JSON.parse(raw);
+      if(Array.isArray(parsed)){
+        const items=parsed.map((entry:unknown)=>parseItem(entry));
+        if(items.every((item):item is QueueItem=>item!==null)) return items;
+      }
+    }catch{/* Keep an invalid queue for recovery before clearing it. */}
+    await store.write(this.file+".bak",raw);
+    await this.write([]);
+    return [];
+  }
+
+  private async write(items:QueueItem[]){
+    const store=this.storage;
+    if(!store){this.memory=items.slice();return;}
+    const folder=this.file.slice(0,Math.max(0,this.file.lastIndexOf("/")));
+    if(folder && !await store.exists(folder))await store.mkdir(folder);
+    const data=JSON.stringify(items,null,2)+"\n";
+    if(await store.exists(this.file))await store.process(this.file,()=>data);
+    else await store.write(this.file,data);
+  }
+  load(){return this.transaction(()=>this.read())}
+  save(items:QueueItem[]){return this.transaction(()=>this.write(items))}
+  enqueue(item:QueueItem){
+    return this.transaction(async()=>{
+      const items=await this.read();
+      if(item.slug && items.some(q=>q.slug===item.slug && q.platform===item.platform))
+        throw new DuplicateDraftError("该平台的草稿已在队列中，请等待浏览器拉取");
+      items.push(item);
+      await this.write(items);
+    });
+  }
+  drain(){
+    return this.transaction(async()=>{
+      const items=await this.read();
+      if(items.length)await this.write([]);
+      return items;
+    });
+  }
 }

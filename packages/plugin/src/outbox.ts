@@ -1,4 +1,4 @@
-import { normalizePath, type TFile, type Vault } from "obsidian";
+import { normalizePath, TFile, type Vault } from "obsidian";
 import { humanTitle, normalizeImageLinks, sanitizePublishBody, shapeDraft } from "./publish-body";
 import { ALL_PLATFORMS, PLATFORM_LABEL, PLATFORMS as PLATFORM_IDS, type Platform } from "./platforms";
 import { DEFAULT_OUTBOX_DIR, sanitizeVaultDir } from "./settings";
@@ -150,15 +150,17 @@ export async function writeOutbox(
   const base = sanitizeVaultDir(outboxDir, DEFAULT_OUTBOX_DIR);
   const dir = normalizePath(`${base}/${slug}`);
   const statusPath = normalizePath(`${dir}/status.json`);
-  const existing = vault.getAbstractFileByPath(statusPath) as TFile | null;
+  const existing = vault.getAbstractFileByPath(statusPath);
+  if (existing && !(existing instanceof TFile)) throw new Error("状态路径指向文件夹");
   if (existing && !extend) {
     throw new Error(`分发任务已存在，未覆盖：${dir}`);
   }
   const parse = (text: string): Record<string, unknown> => {
-    const data = JSON.parse(text);
+    const data: unknown = JSON.parse(text);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("分发状态格式无效");
-    if (data.source && sourcePath && data.source !== sourcePath) throw new Error("同名分发任务属于其他笔记");
-    return data;
+    const record = data as Record<string, unknown>;
+    if (record.source && sourcePath && record.source !== sourcePath) throw new Error("同名分发任务属于其他笔记");
+    return record;
   };
   if (existing) parse(await vault.read(existing));
   const notes: string[] = [];

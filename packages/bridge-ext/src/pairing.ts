@@ -103,8 +103,9 @@ export async function requestPair(baseUrl: string, token: string): Promise<PairR
   const base = normalizeBridgeBase(baseUrl);
   if (!base) return { ok: false, error: HOST_ERROR };
   try {
-    const res = await fetch(`${base}/pair`, {
+    const res = await self.fetch(`${base}/pair`, {
       method: "POST",
+      redirect: "error",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token }),
     });
@@ -153,7 +154,8 @@ export async function requestPending(baseUrl: string, token: string): Promise<Pe
   const base = normalizeBridgeBase(baseUrl);
   if (!base) return { ok: false, error: HOST_ERROR };
   try {
-    const res = await fetch(`${base}/pending`, {
+    const res = await self.fetch(`${base}/pending`, {
+      redirect:"error",
       headers: { "X-Luo-Token": token },
     });
     const body = await readJson(res);
@@ -176,7 +178,8 @@ export async function requestRules(
   const base = normalizeBridgeBase(baseUrl);
   if (!base) return { ok: false, error: HOST_ERROR };
   try {
-    const res = await fetch(`${base}/rules`, {
+    const res = await self.fetch(`${base}/rules`, {
+      redirect:"error",
       headers: { "X-Luo-Token": token },
     });
     const body = await readJson(res);
@@ -193,8 +196,9 @@ export async function requestReport(baseUrl: string, token: string, report: Fill
   const base = normalizeBridgeBase(baseUrl);
   if (!base) return { ok: false, error: HOST_ERROR };
   try {
-    const res = await fetch(`${base}/report`, {
+    const res = await self.fetch(`${base}/report`, {
       method: "POST",
+      redirect: "error",
       headers: { "content-type": "application/json", "X-Luo-Token": token },
       body: JSON.stringify(report),
     });

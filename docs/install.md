@@ -1,6 +1,6 @@
-# 稿舟 0.5.2 安装指南
+# 稿舟 0.5.3 安装指南
 
-[观看 60 秒演示](https://gaozhou-809.pages.dev/install.mp4) · [下载完整包](https://gaozhou-809.pages.dev/gaozhou-0.5.2.zip)
+[观看 60 秒演示](https://gaozhou-809.pages.dev/install.mp4) · [下载完整包](https://gaozhou-809.pages.dev/gaozhou-0.5.3.zip)
 
 1. 使用 Obsidian 1.7.2 或更高版本的桌面端。解压安装包，把整个 `luo-publish` 文件夹放到笔记库的 `.obsidian/plugins/` 内。若自定义了配置目录，请使用该目录。确认插件目录下直接包含 main.js、manifest.json 和 styles.css。
 2. 在设置的第三方插件中启用「Gaozhou Publish」。如果你已经通过社区插件目录安装，请跳过手动复制步骤。升级时不要删除原目录中的 data.json 和 data 文件夹。

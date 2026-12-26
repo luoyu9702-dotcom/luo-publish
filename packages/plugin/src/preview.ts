@@ -1,4 +1,4 @@
-import { Modal, Notice, Setting, type App, type Plugin, type TFile } from "obsidian";
+import { Modal, Notice, Setting, type App, type Plugin } from "obsidian";
 import { COPY, tr } from "./i18n";
 import { createOutboxFromNote } from "./outbox";
 import { FREE_PLATFORMS, platformMeta, type Platform } from "./platforms";
@@ -121,7 +121,7 @@ export function registerPreviewCommand(plugin: Plugin): void {
       }
       void (async () => {
         try {
-          const body = await plugin.app.vault.read(file as TFile);
+          const body = await plugin.app.vault.read(file);
           const rows = previewRows(body, file.basename);
           new PreviewModal(plugin.app, rows, async (titles) => {
             try {

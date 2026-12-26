@@ -119,8 +119,8 @@ export function applyXiaohongshuDraft(payload: FillPayload, root: ParentNode = d
       const inputCtor = typeof HTMLInputElement === "undefined" ? undefined : HTMLInputElement;
       const areaCtor = typeof HTMLTextAreaElement === "undefined" ? undefined : HTMLTextAreaElement;
       const Proto = node.tagName === "TEXTAREA" ? areaCtor : inputCtor;
-      const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set : undefined;
-      if (setter) setter.call(node, text);
+      const setter = Proto ? Object.getOwnPropertyDescriptor(Proto.prototype, "value")?.set?.bind(node) : undefined;
+      if (setter) setter(text);
       else node.value = text;
     }
     if (!rich || node.tagName === "INPUT" || node.tagName === "TEXTAREA") {
@@ -163,7 +163,7 @@ export function applyXiaohongshuDraft(payload: FillPayload, root: ParentNode = d
   write(bodyEl, caption, true);
   if (typeof (bodyEl as HTMLElement).focus === "function") {
     const compact = (s: string) => s.replace(/\s+/g, "");
-    return new Promise<FillResult>(resolve => setTimeout(() => {
+    return new Promise<FillResult>(resolve => self.setTimeout(() => {
       const title = first(titleSelectors);
       const body = first(bodySelectors, title);
       const visible = body && read(body);
@@ -205,7 +205,7 @@ export function waitForTabComplete(tabId: number, tabs: EditorTabs, timeoutMs = 
     void tabs.get?.(tabId).then((tab) => {
       if (tab.status === "complete") finish();
     });
-    setTimeout(finish, timeoutMs);
+    self.setTimeout(finish, timeoutMs);
   });
 }
 

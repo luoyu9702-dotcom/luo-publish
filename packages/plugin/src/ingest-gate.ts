@@ -1,4 +1,4 @@
-import { normalizePath, type TFile, type Vault } from "obsidian";
+import { normalizePath, TFile, type Vault } from "obsidian";
 import { planIngest } from "./ingest";
 import { DEFAULT_DOMAINS, DEFAULT_RAW_SOURCES_DIR, DEFAULT_WIKI_DIR, sanitizeVaultDir } from "./settings";
 
@@ -58,9 +58,9 @@ export async function findIngestedRawPath(
 
   const wikiPath = normalizePath(`${wikiBase}/sources/${base}.md`);
   const wikiFile = vault.getAbstractFileByPath(wikiPath);
-  if (wikiFile) {
+  if (wikiFile instanceof TFile) {
     try {
-      const linked = rawPathFromWiki(await vault.read(wikiFile as TFile));
+      const linked = rawPathFromWiki(await vault.read(wikiFile));
       if (linked) {
         const found = existingRaw(vault, linked, rawBase);
         if (found) return found;
