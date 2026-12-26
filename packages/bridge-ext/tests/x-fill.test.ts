@@ -1,3 +1,4 @@
+import {richEditor} from "./dom-fixture";
 import { describe, expect, it } from "vitest";
 import { X_COMPOSE_URL, applyXDraft, isXComposeUrl, openXEditorTab } from "../src/fillers/x";
 import type { FillPayload } from "../src/fillers/types";
@@ -34,7 +35,7 @@ describe("X composer", () => {
   });
 
   it("writes the title and markdown into the textbox and does not click Post", () => {
-    const box = { tagName: "DIV", textContent: "", isContentEditable: true };
+    const box = Object.assign(richEditor(), {textContent:"",isContentEditable:true});
     const clicks = { n: 0 };
     const root = fakeRoot({ '[data-testid="tweetTextarea_0"]': box }, clicks);
     expect(applyXDraft(payload, root)).toEqual({ ok: true });
@@ -43,7 +44,7 @@ describe("X composer", () => {
   });
 
   it("does not repeat a title that is already the first line", () => {
-    const box = { tagName: "DIV", textContent: "" };
+    const box = Object.assign(richEditor(), {textContent:"",isContentEditable:true});
     const clicks = { n: 0 };
     const root = fakeRoot({ 'div[role="textbox"]': box }, clicks);
     expect(applyXDraft({ title: "标题", markdown: "标题\nhello" }, root)).toEqual({ ok: true });
@@ -95,7 +96,7 @@ describe("X composer", () => {
 
 it("targets only the X compose dialog when the underlying feed also has an editor", () => {
   const home = {tagName:"DIV",innerHTML:"original"};
-  const dialog = {tagName:"DIV",innerHTML:""};
+  const dialog = Object.assign(richEditor(), {textContent:"",isContentEditable:true});
   const root = {querySelector: (s:string) => s === '[role="dialog"]' ? { querySelector: () => dialog } : home};
   expect(applyXDraft(payload,root as unknown as ParentNode)).toEqual({ok:true});
   expect(home.innerHTML).toBe("original");

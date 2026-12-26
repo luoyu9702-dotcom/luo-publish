@@ -153,6 +153,7 @@ export class PublishCenterView extends ItemView {
       const cb = left.createEl("input", { type: "checkbox" } as { text?: string; cls?: string }) as unknown as HTMLInputElement;
       cb.type = "checkbox";
       cb.checked = !locked && this.selected.has(meta.id);
+      if(cb.checked)row.setAttr("data-selected","true");
       cb.disabled = locked || this.busy;
       cb.addEventListener("change", () => {
         if (cb.checked) this.selected.add(meta.id);

@@ -35,7 +35,7 @@ label.luo-publish-platform-left{cursor:pointer;min-height:26px}
 .luo-publish-platform-row[data-locked] label{color:var(--gz-detail);cursor:default}
 .gz-platform-symbol{background:var(--platform-ink,#262e33);color:white;font:650 12px/1 system-ui;display:inline-grid;place-items:center;flex:0 0 21px;height:21px;border-radius:6px}
 [data-platform=xiaohongshu]{--platform-ink:#d9254b}[data-platform=bilibili]{--platform-ink:#117fa5}[data-platform=csdn]{--platform-ink:#bd4738}[data-platform=zhihu]{--platform-ink:#1866cf}[data-platform=juejin]{--platform-ink:#385bd4}[data-platform=wechat]{--platform-ink:#00845c}[data-platform=weibo]{--platform-ink:#c93421}[data-platform=toutiao]{--platform-ink:#d52a31}[data-platform=jike]{--platform-ink:#946400}
-.luo-publish-platform-row:has(:checked) .luo-publish-platform-left{font-weight:600}
+.luo-publish-platform-row[data-selected] .luo-publish-platform-left{font-weight:600}
 .luo-publish-platform-left .luo-publish-badge{margin-left:auto}
 .luo-publish-status-pill.is-filled,.luo-publish-status-pill.is-published{color:var(--gz-ink);background:var(--gz-tint)}
 .luo-publish-status-pill.is-login_required,.luo-publish-status-pill.is-needs_review{color:var(--text-warning)}

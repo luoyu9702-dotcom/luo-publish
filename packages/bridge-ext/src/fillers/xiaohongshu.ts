@@ -137,7 +137,9 @@ export function applyXiaohongshuDraft(payload: FillPayload, root: ParentNode = d
         node.dispatchEvent(paste);
         if (paste.defaultPrevented) return;
       }
-      node.innerHTML = html;
+      // paragraphHtml escapes each line before adding p/br elements.
+      const content = new DOMParser().parseFromString("<html><body>"+html+"</body></html>", "text/html");
+      node.replaceChildren(...Array.from(content.body.childNodes));
     }
     if (typeof node.dispatchEvent === "function") {
       node.dispatchEvent(new Event("input", { bubbles: true }));

@@ -1,3 +1,4 @@
+import {richEditor} from "./dom-fixture";
 import { describe, expect, it } from "vitest";
 import { XHS_EDITOR_URL, applyXiaohongshuDraft, isXiaohongshuEditorUrl, openXiaohongshuEditorTab } from "../src/fillers/xiaohongshu";
 import type { FillPayload } from "../src/fillers/types";
@@ -35,7 +36,7 @@ describe("Xiaohongshu editor", () => {
 
   it("fills the title and markdown body and does not click publish", () => {
     const title = { tagName: "INPUT", value: "" };
-    const body = { tagName: "DIV", textContent: "", isContentEditable: true };
+    const body = Object.assign(richEditor(), {textContent:"",isContentEditable:true});
     const clicks = { n: 0 };
     const root = fakeRoot(
       {
@@ -52,7 +53,7 @@ describe("Xiaohongshu editor", () => {
 
   it("fills the long-form title textarea and the body placeholder", () => {
     const title = { tagName: "TEXTAREA", value: "" };
-    const body = { tagName: "DIV", textContent: "" };
+    const body = Object.assign(richEditor(), {textContent:"",isContentEditable:true});
     const clicks = { n: 0 };
     const root = fakeRoot(
       {
@@ -69,7 +70,7 @@ describe("Xiaohongshu editor", () => {
 
   it("opens 写长文 when the image editor is absent and does not click 发布", () => {
     const title = { tagName: "TEXTAREA", value: "" };
-    const body = { tagName: "DIV", textContent: "" };
+    const body = Object.assign(richEditor(), {textContent:"",isContentEditable:true});
     const clicks = { n: 0 };
     let opened = false;
     const longform = {
@@ -152,7 +153,7 @@ describe("Xiaohongshu editor", () => {
 });
 
 it("cleans caption markup while retaining code and paragraph boundaries", () => {
-  const body = { tagName: "DIV", innerHTML: "" };
+  const body = Object.assign(richEditor(), {textContent:"",isContentEditable:true});
   const root = fakeRoot({ "input[placeholder*='标题']": { tagName: "INPUT" }, ".tiptap.ProseMirror": body }, { n: 0 });
   applyXiaohongshuDraft({ ...payload, markdown: "**重点**\n\n> [!TIP] 提示\n\n\x60\x60\x60ts\nx ** y\n\x60\x60\x60" }, root);
   expect(body.innerHTML).toBe("<p>重点</p><p>提示</p><p>x ** y</p>");

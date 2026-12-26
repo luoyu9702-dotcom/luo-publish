@@ -83,7 +83,23 @@ export function applyBilibiliDraft(payload: FillPayload, root: ParentNode = docu
       parent?.__quill ??
       (typeof node.closest === "function" ? (node.closest(".ql-container") as { __quill?: typeof node.__quill } | null)?.__quill : undefined);
     if (rich && node.tagName !== "INPUT" && node.tagName !== "TEXTAREA" && node.tagName !== "PRE") {
-      const html = payload.html && payload.html.trim().length > 0 ? payload.html : paragraphHtml(text);
+      const source = payload.html && payload.html.trim().length > 0 ? payload.html : paragraphHtml(text);
+      // The injected function runs in isolation. Keep its allowlist local.
+      const parsed = new DOMParser().parseFromString("<!doctype html><html><body>" + source + "</body></html>", "text/html");
+      for (const item of Array.from(parsed.body.querySelectorAll("*"))) {
+        if (item.namespaceURI !== "http://www.w3.org/1999/xhtml" ||
+          !/^(?:P|BR|SECTION|ARTICLE|DIV|SPAN|H[1-6]|A|UL|OL|LI|STRONG|B|EM|I|S|DEL|U|Q|BLOCKQUOTE|PRE|CODE|SUP|SUB|HR|MARK|TABLE|THEAD|TBODY|TR|TH|TD|FIGURE|FIGCAPTION)$/.test(item.tagName)) {
+          item.remove();
+          continue;
+        }
+        for (const attr of Array.from(item.attributes)) {
+          if (attr.name === "class" && item.tagName === "CODE" && /^language-[a-z0-9_+-]+$/i.test(attr.value)) continue;
+          if (attr.name === "href" && item.tagName === "A" && /^https?:\/\/[^\s]+$/i.test(attr.value)) continue;
+          if (attr.name === "style" && !/url\s*\(|expression\s*\(|@|\\|\/\*|image-set|behavior\s*:/i.test(attr.value)) continue;
+          item.removeAttribute(attr.name);
+        }
+      }
+      const html = parsed.body.innerHTML;
       if (quill?.clipboard?.dangerouslyPasteHTML) {
         quill.setText?.("");
         quill.clipboard.dangerouslyPasteHTML(html);
@@ -99,7 +115,7 @@ export function applyBilibiliDraft(payload: FillPayload, root: ParentNode = docu
           node.dispatchEvent(event);
           written = event.defaultPrevented;
         }
-        if (!written) node.innerHTML = html;
+        if (!written) node.replaceChildren(...Array.from(parsed.body.childNodes));
       }
     } else if (node.tagName !== "INPUT" && "textContent" in node) {
       node.textContent = text;

@@ -4,7 +4,6 @@ import {
   KNOWN_STATUS_KEYS,
   PLATFORMS,
   STATUS_KEY_LABELS,
-  initialStatus,
   listOutboxSlugs,
   type DraftState,
   type Platform,

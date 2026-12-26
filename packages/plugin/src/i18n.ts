@@ -182,8 +182,8 @@ export const COPY = {
     step1Title: () => tr("第 1 步：安装浏览器扩展", "Step 1: Install the companion browser extension"),
     step1Desc: () =>
       tr(
-        "在 Chrome 或 Edge 中安装 稿舟 Bridge（从官网或 GitHub Release 下载 gaozhou-bridge-0.5.1.zip 解压后加载）。确保已在浏览器中登录目标创作平台。",
-        "Install 稿舟 Bridge in Chrome or Edge (by loading gaozhou-bridge-0.5.1.zip from GitHub Releases), and sign in to your target platforms.",
+        "在 Chrome 或 Edge 中安装 稿舟 Bridge（从官网或 GitHub Release 下载 gaozhou-bridge-0.5.2.zip 解压后加载）。确保已在浏览器中登录目标创作平台。",
+        "Install 稿舟 Bridge in Chrome or Edge (by loading gaozhou-bridge-0.5.2.zip from GitHub Releases), and sign in to your target platforms.",
       ),
     openReleaseBtn: () => tr("打开扩展下载页", "Get extension"),
     step2Title: () => tr("第 2 步：复制配对令牌", "Step 2: Copy pairing token"),

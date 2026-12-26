@@ -1,3 +1,4 @@
+import {richEditor} from "./dom-fixture";
 import { describe, expect, it } from "vitest";
 import { CSDN_EDITOR_URL, applyCsdnDraft, isCsdnEditorUrl, openCsdnEditorTab } from "../src/fillers/csdn";
 import type { FillPayload } from "../src/fillers/types";
@@ -13,8 +14,9 @@ function richBody() {
     get innerHTML() {
       return html;
     },
-    set innerHTML(value: string) {
-      html = value;
+    replaceChildren(...nodes: Node[]) {
+      const editor=richEditor(); editor.replaceChildren(...nodes);
+      const value=editor.innerHTML; html = value;
       text = value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     },
     get innerText() {
@@ -174,7 +176,7 @@ describe("CSDN editor", () => {
   it("refuses to overwrite an editor that already has a different draft", () => {
     const title = { tagName: "INPUT", value: "" };
     const body = richBody();
-    body.innerHTML = "<p>别人的草稿</p>";
+    body.replaceChildren(new DOMParser().parseFromString("<html><body><p>别人的草稿</p></body></html>", "text/html").body.firstChild!);
     const clicks = { n: 0 };
     const root = fakeRoot({ "#title-input": title, ".editor-content": body }, clicks);
     const result = applyCsdnDraft(payload, root);
@@ -188,7 +190,7 @@ describe("CSDN editor", () => {
     const body = {
       tagName: "DIV",
       innerText: "",
-      set innerHTML(_value: string) {
+      replaceChildren() {
         // simulate an editor that ignores the write
       },
       get innerHTML() {

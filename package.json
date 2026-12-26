@@ -5,6 +5,8 @@
   "scripts": {
     "build:plugin": "pnpm --filter @luo/publish-plugin build",
     "build:ext": "pnpm --filter @luo/bridge-ext build",
-    "test": "pnpm --filter @luo/publish-plugin --filter @luo/bridge-ext test"
-  }
+    "test": "pnpm --filter @luo/publish-plugin --filter @luo/bridge-ext test",
+    "build": "pnpm build:plugin && pnpm build:ext"
+  },
+  "packageManager": "pnpm@10.33.0"
 }

@@ -1,3 +1,4 @@
+import {richEditor} from "./dom-fixture";
 import { describe, expect, it } from "vitest";
 import { BILIBILI_EDITOR_URL, applyBilibiliDraft, isBilibiliEditorUrl, openBilibiliEditorTab } from "../src/fillers/bilibili";
 import type { FillPayload } from "../src/fillers/types";
@@ -42,7 +43,7 @@ describe("Bilibili column editor", () => {
 
   it("fills the title and markdown body and does not click publish", () => {
     const title = { tagName: "TEXTAREA", value: "" };
-    const body = { tagName: "DIV", textContent: "", isContentEditable: true };
+    const body = Object.assign(richEditor(), {textContent:"",isContentEditable:true});
     const clicks = { n: 0 };
     const root = fakeRoot(
       {
@@ -59,7 +60,7 @@ describe("Bilibili column editor", () => {
 
   it("splits a blank line into paragraphs and does not click publish", () => {
     const title = { tagName: "TEXTAREA", value: "" };
-    const body = { tagName: "DIV", isContentEditable: true };
+    const body = Object.assign(richEditor(), {textContent:"",isContentEditable:true});
     const clicks = { n: 0 };
     const root = fakeRoot(
       {
@@ -113,4 +114,13 @@ describe("Bilibili column editor", () => {
     expect(opened).toBe(13);
     expect(created).toEqual([BILIBILI_EDITOR_URL]);
   });
+});
+
+it("preserves formatted text and strips executable elements, attributes and non-web links",()=>{
+ const body=richEditor();
+ const clicks={n:0};
+ const root=fakeRoot({"textarea[placeholder*='请输入标题']":{tagName:"TEXTAREA",value:""},".ql-editor":body},clicks);
+ const result=applyBilibiliDraft({...payload,html:'<p onclick="alert(1)"><strong>正文</strong><script>alert(2)</script><a href="javascript:alert(3)">link</a></p>'},root);
+ expect(result.ok).toBe(true);
+ expect(body.innerHTML).toBe("<p><strong>正文</strong><a>link</a></p>");
 });

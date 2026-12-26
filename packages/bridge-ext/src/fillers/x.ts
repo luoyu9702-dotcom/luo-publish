@@ -83,7 +83,10 @@ export function applyXDraft(payload: FillPayload, root: ParentNode = document): 
     if (setter) setter.call(node, text);
     else node.value = text;
   } else {
-    node.innerHTML = paragraphHtml(text);
+    const html = paragraphHtml(text);
+    // paragraphHtml escapes each line before adding p/br elements.
+      const content = new DOMParser().parseFromString("<html><body>"+html+"</body></html>", "text/html");
+      node.replaceChildren(...Array.from(content.body.childNodes));
   }
   if (typeof node.dispatchEvent === "function") {
     node.dispatchEvent(new Event("input", { bubbles: true }));

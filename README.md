@@ -1,15 +1,15 @@
-# 稿舟 / Gaozhou
+# Gaozhou Publish · 稿舟
 
 Turn a Markdown note into platform-specific drafts in Obsidian Desktop. Generate 3:4 Xiaohongshu cards, prepare styled WeChat articles, and fill browser editors for review.
 
-[中文说明](README.zh-CN.md) · [Install and watch the demo](https://gaozhou-809.pages.dev/#install) · [Privacy](docs/privacy-policy.md) · [Release files](https://github.com/luoyu9702-dotcom/luo-publish/releases/tag/0.5.1)
+[中文说明](README.zh-CN.md) · [Install and watch the demo](https://gaozhou-809.pages.dev/#install) · [Privacy](docs/privacy-policy.md) · [Release files](https://github.com/luoyu9702-dotcom/luo-publish/releases/tag/0.5.2)
 
 ![Gaozhou desktop setup and example cards](brand/guide.jpg)
 
 ## Quick start
 
-1. Install the desktop plugin. For manual installation, extract the [complete package](https://gaozhou-809.pages.dev/gaozhou-0.5.1.zip). Copy the entire `luo-publish` folder into the plugins folder of your vault's configuration directory, usually `.obsidian/plugins/`. Enable 稿舟 under **Settings → Community plugins**. Existing users keep their plugin ID and folder.
-2. Install the companion **稿舟 Bridge** extension. In Chrome or Edge, open the extensions page, enable Developer mode and choose **Load unpacked**. Select the extracted `bridge` folder and keep it in place. If you installed the Obsidian plugin separately, get the [extension only](https://gaozhou-809.pages.dev/gaozhou-bridge-0.5.1.zip).
+1. Install the desktop plugin. For manual installation, extract the [complete package](https://gaozhou-809.pages.dev/gaozhou-0.5.2.zip). Copy the entire `luo-publish` folder into the plugins folder of your vault's configuration directory, usually `.obsidian/plugins/`. Enable Gaozhou Publish under **Settings → Community plugins**. Existing users keep their plugin ID and folder.
+2. Install the companion **稿舟 Bridge** extension. In Chrome or Edge, open the extensions page, enable Developer mode and choose **Load unpacked**. Select the extracted `bridge` folder and keep it in place. If you installed the Obsidian plugin separately, get the [extension only](https://gaozhou-809.pages.dev/gaozhou-bridge-0.5.2.zip).
 3. Click the plugin address in the Obsidian status bar to copy the pairing token. Paste it into the extension and pair with the current vault. Sign in to your target sites in the same browser profile.
 4. Open a note, click the sailboat icon, select one platform and fill the draft. Check all text and images before publishing. Try [this example](brand/example.md).
 

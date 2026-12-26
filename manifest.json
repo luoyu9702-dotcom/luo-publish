@@ -1,8 +1,8 @@
 {
   "id": "luo-publish",
-  "name": "稿舟",
-  "version": "0.5.1",
-  "minAppVersion": "1.5.0",
+  "name": "Gaozhou Publish",
+  "version": "0.5.2",
+  "minAppVersion": "1.7.2",
   "description": "Distribute Markdown notes as drafts, Xiaohongshu cards, and WeChat themes across 10 platforms through a companion browser extension.",
   "author": "yu luo",
   "isDesktopOnly": true
