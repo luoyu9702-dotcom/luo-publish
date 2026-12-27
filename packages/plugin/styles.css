@@ -37,6 +37,14 @@ label.luo-publish-platform-left{cursor:pointer;min-height:26px}
 [data-platform=xiaohongshu]{--platform-ink:#d9254b}[data-platform=bilibili]{--platform-ink:#117fa5}[data-platform=csdn]{--platform-ink:#bd4738}[data-platform=zhihu]{--platform-ink:#1866cf}[data-platform=juejin]{--platform-ink:#385bd4}[data-platform=wechat]{--platform-ink:#00845c}[data-platform=weibo]{--platform-ink:#c93421}[data-platform=toutiao]{--platform-ink:#d52a31}[data-platform=jike]{--platform-ink:#946400}
 .luo-publish-platform-row[data-selected] .luo-publish-platform-left{font-weight:600}
 .luo-publish-platform-left .luo-publish-badge{margin-left:auto}
+.luo-publish-status-pill.is-saved {color:var(--text-success);background:color-mix(in srgb,var(--text-success) 10%,transparent)}
+.gz-saved-copy,.gz-save-option{display:flex;align-items:center;gap:8px;line-height:1.45;color:var(--text-muted);font-size:var(--font-ui-small)}
+.gz-saved-copy{justify-content:space-between;margin:0 0 8px;padding:4px 8px;border-left:2px solid var(--interactive-accent)}
+.gz-save-option{margin:10px 0}
+.gz-draft-fields{display:grid;gap:5px;margin:9px 0}
+.gz-draft-fields label{display:grid;gap:5px;font-size:var(--font-ui-small)}
+.gz-draft-fields textarea,.gz-draft-fields input{width:100%;font-size:var(--font-ui-small);resize:vertical}
+.gz-draft-fields small{text-align:right;color:var(--text-muted)}
 .luo-publish-status-pill.is-filled,.luo-publish-status-pill.is-published{color:var(--gz-ink);background:var(--gz-tint)}
 .luo-publish-status-pill.is-login_required,.luo-publish-status-pill.is-needs_review{color:var(--text-warning)}
 .luo-publish-status-pill.is-failed,.luo-publish-error-line{color:var(--text-error)}

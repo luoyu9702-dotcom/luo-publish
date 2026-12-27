@@ -15,6 +15,9 @@ export type PendingItem = {
   markdown: string;
   html?: string;
   images?: PushImage[];
+  persist?: boolean;
+  summary?: string;
+  cover?: PushImage;
   slug?: string;
   autoPublish?: boolean;
 };
@@ -25,6 +28,7 @@ export type FillReport = {
   stage: "fill" | "publish";
   ok: boolean;
   reason?: string;
+  saved?: boolean;
 };
 
 export type ReportResult = { ok: true } | { ok: false; error: string };

@@ -15,12 +15,13 @@ export type StatusKey = Platform;
 
 export const KNOWN_STATUS_KEYS: readonly string[] = [...ALL_PLATFORMS];
 
-export type DraftState = "generated" | "queued" | "filled" | "published" | "failed" | "login_required" | "needs_review";
+export type DraftState = "generated" | "queued" | "filled" | "saved" | "published" | "failed" | "login_required" | "needs_review";
 
 export const DRAFT_STATE_LABELS: Record<DraftState, string> = {
   generated: "已生成",
   queued: "已入队",
   filled: "已填入",
+  saved: "已保存",
   published: "已发布",
   failed: "失败",
   login_required: "待登录",

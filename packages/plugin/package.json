@@ -1,6 +1,6 @@
 {
   "name": "@luo/publish-plugin",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "description": "Prepare platform drafts, cards and themed articles with the companion desktop extension.",
   "main": "main.js",

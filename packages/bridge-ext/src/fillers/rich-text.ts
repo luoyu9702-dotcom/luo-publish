@@ -171,7 +171,7 @@ export function fillRichPage(
 
   const roots = collectRoots(root);
 
-  if (selectors.singleBox && selectors.loginLabel === "微博" && payload.images?.length &&
+  if (selectors.singleBox && selectors.loginLabel === "微博" && (payload.persist || payload.images?.length) &&
       !root.querySelector(".woo-modal-main .wbpro-layer")) {
     // The home composer may restore a saved draft. Open only the navigation
     // shortcut, never a submit button inside a form.
@@ -271,6 +271,11 @@ export function fillRichPage(
         page.searchParams.get("action") !== "edit" || page.searchParams.has("appmsgid") ||
         page.searchParams.get("type") !== "10" || page.searchParams.get("isNew") !== "1") {
       return { ok: false, reason: "已跳过非新建公众号文章，防止覆盖草稿" };
+    }
+    // The view can remount between the readiness probe and this injection.
+    if (bodyEl.matches?.(".ProseMirror, #ueditor_0.mock-iframe") &&
+        (titleEl.matches("textarea, input") || !root.querySelector("#js_editor_insertimage")?.getBoundingClientRect().width)) {
+      return { ok: false, reason: selectors.missingReason };
     }
     const occupied = (el: Element) =>
       Boolean(el.querySelector?.("img,video,audio,iframe,svg,canvas,mpvoice,mpvideo,mp-common-videosnap")) ||
@@ -401,6 +406,40 @@ export function applyTitleAndBody(payload: FillPayload, root: ParentNode, select
   return result;
 }
 
+// Serialized separately so a slow page doesn't receive the base64 image on every poll.
+// The temporary 0/20 textarea and a writable body can exist long before the real title.
+function wechatEditorReady(): boolean {
+  const visible = (selector: string) => {
+    const box = document.querySelector(selector)?.getBoundingClientRect();
+    return !!box?.width && !!box.height;
+  };
+  const url = new URL(document.URL);
+  // Dismiss only the untouched startup picker in a fresh article, never the media picker.
+  if (url.origin==="https://mp.weixin.qq.com" && url.pathname==="/cgi-bin/appmsg" &&
+      url.searchParams.get("isNew")==="1" && url.searchParams.get("action")==="edit" &&
+      url.searchParams.get("type")==="10" && !url.searchParams.has("appmsgid") &&
+      !visible("#js_editor_insertimage")) {
+    for(const dialog of Array.from(document.querySelectorAll<HTMLElement>(".weui-desktop-dialog"))){
+      const text=(dialog.innerText??"").trim();
+      if(!dialog.getBoundingClientRect().width || !text.startsWith("选择已有内容") ||
+        !text.includes("历史图文素材") || !text.includes("已发表") ||
+        dialog.querySelector("input:checked,[aria-checked=true],.selected,.is-selected") ||
+        (document.activeElement && dialog.contains(document.activeElement) && document.activeElement.matches("textarea,input")) ||
+        Array.from(dialog.querySelectorAll("input")).some(el=>el.type==="text" && el.value.trim())) continue;
+      const close=dialog.querySelector<HTMLButtonElement>("button.weui-desktop-dialog__close-btn");
+      if(close && !dialog.hasAttribute("data-gz-dismissed")){
+        dialog.setAttribute("data-gz-dismissed","1");
+        close.click();
+      }
+      return false;
+    }
+  }
+  if (visible("iframe#ueditor_0")) return true;
+  return visible("#js_editor_insertimage") &&
+    visible(".title-editor__input .ProseMirror[contenteditable=true], .title-editor-overlay [data-placeholder='请在这里输入标题']") &&
+    visible("#ueditor_0 .ProseMirror[contenteditable=true], .mock-iframe-body .ProseMirror[contenteditable=true]");
+}
+
 export async function injectRich(tabId: number, payload: FillPayload, selectors: RichSelectors, platform: string): Promise<FillResult> {
   const labels: Record<string, string> = {
     zhihu: "知乎", juejin: "掘金", weibo: "微博", toutiao: "头条号", jike: "即刻", wechat: "微信公众号",
@@ -418,16 +457,31 @@ export async function injectRich(tabId: number, payload: FillPayload, selectors:
       (platform === "juejin" && page.hostname === "juejin.cn" && page.pathname === "/");
   };
   const login = { ok: false as const, reason: "请先登录" + label + "，再重试分发" };
-  if(platform==="wechat")await new Promise(resolve=>self.setTimeout(resolve,2200));
-  const deadline = Date.now() + 20000;
+  const wechat = platform === "wechat";
+  const deadline = Date.now() + (wechat ? 180_000 : 20_000);
+  let readyChecks = 0;
   let last: FillResult = { ok: false, reason: selectors.missingReason };
   do {
     if (await redirected()) return login;
     try {
+      if (wechat) {
+        const [probe] = await chrome.scripting.executeScript({
+          target: { tabId }, world: "MAIN", func: wechatEditorReady,
+        });
+        readyChecks = probe?.result ? readyChecks + 1 : 0;
+        if (readyChecks < 2) {
+          last = { ok: false, reason: "公众号新文章编辑器尚未加载完成，未写入内容，请等标题栏和图片工具栏出现后再试" };
+          await new Promise(resolve => self.setTimeout(resolve, 1000));
+          continue;
+        }
+      }
       const [entry] = await chrome.scripting.executeScript({
         target: { tabId }, world: "MAIN", func: fillRichPage,
         args: [{ payload, selectors: { ...selectors, loginLabel: label, freshArticle: platform === "wechat" } }],
       });
+      if (wechat && !entry?.result) {
+        return { ok: false, reason: "公众号页面未返回填稿结果，请检查当前稿，勿重复分发" };
+      }
       if (entry?.result) {
         last = entry.result;
         if (last.ok || last.reason === login.reason || ((platform === "wechat" || platform === "jike" || platform === "weibo") && last.reason !== selectors.missingReason)) return last;

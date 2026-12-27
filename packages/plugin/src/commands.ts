@@ -459,7 +459,7 @@ async function distributeActiveNote(
   const pushNotes: string[] = [];
   const existing = await readStatus(plugin.app.vault, slug, ws.outboxDir);
   for (const key of prepared.platforms) {
-    if (["queued", "filled", "published", "needs_review"].includes(existing[key] ?? "")) {
+    if (["queued", "filled", "saved", "published", "needs_review"].includes(existing[key] ?? "")) {
       pushNotes.push(platformLabel(key) + "：已跳过，请在发布中心单独勾选需要重新填入的平台");
       continue;
     }

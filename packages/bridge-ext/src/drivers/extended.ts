@@ -1,3 +1,4 @@
+import { ensureDesktopEditor } from "./desktop-window";
 import { applyImageUpload, uploadImages } from "../fillers/images";
 import { applyTitleAndBody, injectRich, type RichSelectors } from "../fillers/rich-text";
 import type { FillPayload, FillResult } from "../fillers/types";
@@ -114,9 +115,10 @@ export function createRuleBasedDriver(platformId: string, fallbackRule: Platform
     async fillViaDom(payload, reuseEditor, overrideRule): Promise<DriverFillOutcome> {
       const rule = overrideRule ?? fallbackRule;
       const tabs = chrome.tabs as unknown as EditorTabs;
-      const tabId = platformId === "wechat"
+      const desktop = platformId==="weibo" || platformId==="x" ? await ensureDesktopEditor(rule.editorUrl) : undefined;
+      const tabId = desktop ?? (platformId === "wechat"
         ? await openWechatArticle(tabs)
-        : await openEditorTab(tabs, rule, reuseEditor && !payload.images?.length);
+        : await openEditorTab(tabs, rule, reuseEditor && !payload.images?.length));
       await waitTab(tabId, tabs);
       const selectors: RichSelectors = {
         titleSelectors: rule.titleSelectors,

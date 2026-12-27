@@ -26,6 +26,9 @@ export type PushItem = {
   /** Optional pre-rendered rich HTML (e.g., inline-CSS WeChat theme output). */
   html?: string;
   images?: PushImage[];
+  persist?: boolean;
+  summary?: string;
+  cover?: PushImage;
   slug?: string;
   autoPublish?: boolean;
 };
@@ -36,6 +39,7 @@ export type FillReport = {
   stage: "fill" | "publish";
   ok: boolean;
   reason?: string;
+  saved?: boolean;
 };
 
 export type BridgeHandle = {
@@ -154,7 +158,7 @@ export function checkToken(
   return { ok: true };
 }
 
-function isPushImage(value: unknown): boolean {
+function isPushImage(value: unknown): value is PushImage {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   return typeof record.name === "string" && typeof record.mime === "string" && typeof record.data === "string";
@@ -190,6 +194,18 @@ export function validatePush(input: {
     }
     item.images = body.images as PushImage[];
   }
+  if (body.persist !== undefined) {
+    if (typeof body.persist !== "boolean" || (body.persist && (body.autoPublish || !["wechat","weibo","x"].includes(platform)))) return {ok:false,error:"invalid body"};
+    item.persist = body.persist;
+  }
+  if (body.summary !== undefined) {
+    if (platform !== "wechat" || typeof body.summary !== "string" || body.summary.length>120) return {ok:false,error:"invalid body"};
+    item.summary = body.summary;
+  }
+  if (body.cover !== undefined) {
+    if (platform !== "wechat" || !isPushImage(body.cover) || !/^image\/(jpeg|png|webp)$/.test(body.cover.mime)) return {ok:false,error:"invalid body"};
+    item.cover = body.cover;
+  }
   if (body.slug !== undefined) {
     if (!isSlug(body.slug)) return { ok: false, error: "invalid slug" };
     item.slug = body.slug.trim();
@@ -219,6 +235,10 @@ export function validateReport(input: {
   if (stage !== "fill" && stage !== "publish") return { ok: false, error: "invalid body" };
   if (typeof body.ok !== "boolean") return { ok: false, error: "invalid body" };
   const report: FillReport = { slug: body.slug.trim(), platform, stage, ok: body.ok };
+  if (body.saved !== undefined) {
+    if (body.saved !== true || !body.ok || stage !== "fill" || !["wechat","weibo","x"].includes(platform)) return {ok:false,error:"invalid body"};
+    report.saved = true;
+  }
   if (body.reason !== undefined) {
     if (typeof body.reason !== "string") return { ok: false, error: "invalid body" };
     report.reason = body.reason;

@@ -1,3 +1,4 @@
+import {parseSnapshot} from "./draft-tools";
 import { normalizePath, requestUrl, TFile, type Vault } from "obsidian";
 import {
   DRAFT_STATE_LABELS,
@@ -36,7 +37,7 @@ export type DraftPush = {
   slug?: string;
 };
 
-const STATES = new Set<DraftState>(["generated", "queued", "filled", "published", "failed", "login_required", "needs_review"]);
+const STATES = new Set<DraftState>(["generated", "queued", "filled", "saved", "published", "failed", "login_required", "needs_review"]);
 
 export function suggestSlugs(slugs: readonly string[], query: string): string[] {
   const q = query.trim().toLowerCase();
@@ -203,7 +204,7 @@ export async function applyFillReport(
     else state = "failed";
   }
   else if (!report.ok) state = "filled";
-  else state = report.stage === "publish" ? "published" : "filled";
+  else state = report.stage === "publish" ? "published" : report.saved === true ? "saved" : "filled";
   return writeState(vault, report.slug, report.platform, state, report.ok ? undefined : report.reason, outboxDir);
 }
 
@@ -269,6 +270,9 @@ async function sourceDirsOf(vault: Vault, slug: string, outboxDir = DEFAULT_OUTB
 const IMAGE_PLATFORMS: readonly Platform[] = PLATFORM_META.filter((m) => m.supportsImages).map((m) => m.id);
 
 export type PushDraftExtras = {
+  persist?: boolean;
+  summary?: string;
+  cover?: PushImage;
   /** Pre-rendered rich HTML (e.g., inline-CSS WeChat theme output). */
   html?: string;
   /** Generated images (e.g., Xiaohongshu 3:4 cards) used when the note has no inline vault images. */
@@ -327,6 +331,41 @@ export async function pushDraft(
   }
   if (images) wire.images = images;
   if (autoPublish) wire.autoPublish = true;
+  if((extras?.persist || (platform==="wechat" && extras?.cover)) && !autoPublish && ["wechat","weibo","x"].includes(platform)){
+    wire.persist=!!extras.persist;
+    if(platform==="wechat"){
+      wire.summary=extras.summary;
+      wire.cover=extras.cover;
+    } else if(platform==="x" || platform==="weibo"){
+      const path=normalizePath(base+"/"+slug+"/"+platform+".saved.json");
+      const snapshot=JSON.stringify(parseSnapshot(JSON.stringify(wire),slug,platform));
+      const previous=vault.getAbstractFileByPath(path);
+      if(previous instanceof TFile) {
+        const old=await vault.read(previous);
+        if(old!==snapshot){
+          await vault.create(path.replace(/\.json$/, "."+Date.now()+".json"),old);
+          await vault.modify(previous,snapshot);
+        }
+      } else await vault.create(path,snapshot);
+    }
+  }
+  return sendDraft(vault,slug,platform,base,endpoint,wire);
+}
+
+/** Restoring a local draft must leave the editor open, never publish or close it. */
+export async function restoreDraft(vault:Vault,slug:string,platform:"weibo"|"x",endpoint:BridgeEndpoint,outboxDir:string){
+  assertSlug(slug);
+  const base=sanitizeVaultDir(outboxDir,DEFAULT_OUTBOX_DIR);
+  const file=vault.getAbstractFileByPath(normalizePath(base+"/"+slug+"/"+platform+".saved.json"));
+  if(!(file instanceof TFile))throw Error("未找到本地副本");
+  const status=await readStatus(vault,slug,base);
+  if(status[platform]==="queued")throw Error("请等待当前填稿完成");
+  const wire=parseSnapshot(await vault.read(file),slug,platform);
+  return sendDraft(vault,slug,platform,base,endpoint,wire);
+}
+
+async function sendDraft(vault:Vault,slug:string,platform:Platform,base:string,endpoint:BridgeEndpoint,wire:PushItem){
+  if(!Number.isInteger(endpoint.port)||endpoint.port<1||endpoint.port>65535)throw Error("本地桥端口无效");
   let status: number;
   let body: unknown = null;
   try {

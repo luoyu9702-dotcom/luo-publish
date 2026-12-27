@@ -2,22 +2,30 @@
 
 Turn a Markdown note into platform-specific drafts in Obsidian Desktop. Generate 3:4 Xiaohongshu cards, prepare styled WeChat articles, and fill browser editors for review.
 
-[中文说明](README.zh-CN.md) · [Install and watch the demo](https://gaozhou-809.pages.dev/#install) · [Privacy](docs/privacy-policy.md) · [Release files](https://github.com/luoyu9702-dotcom/luo-publish/releases/tag/0.7.0)
+[中文说明](README.zh-CN.md) · [Install and watch the demo](https://gaozhou-809.pages.dev/#install) · [Privacy](docs/privacy-policy.md) · [Release files](https://github.com/luoyu9702-dotcom/luo-publish/releases/tag/0.7.1)
 
 ![Gaozhou desktop setup and example cards](brand/guide.jpg)
 
 ## Quick start
 
-1. Install the desktop plugin. For manual installation, extract the [complete package](https://gaozhou-809.pages.dev/gaozhou-0.7.0.zip). Copy the entire `luo-publish` folder into the plugins folder of your vault's configuration directory, usually `.obsidian/plugins/`. Enable Gaozhou Publish under **Settings → Community plugins**. Existing users keep their plugin ID and folder.
-2. Install the companion **稿舟 Bridge** extension. In Chrome or Edge, open the extensions page, enable Developer mode and choose **Load unpacked**. Select the extracted `bridge` folder and keep it in place. If you installed the Obsidian plugin separately, get the [extension only](https://gaozhou-809.pages.dev/gaozhou-bridge-0.7.0.zip).
+1. Install **Gaozhou Publish** from the [Obsidian community directory](https://community.obsidian.md/plugins/luo-publish). For manual installation, extract the [complete package](https://gaozhou-809.pages.dev/gaozhou-0.7.1.zip). Copy the entire `luo-publish` folder into the plugins folder of your vault's configuration directory, usually `.obsidian/plugins/`. Enable Gaozhou Publish under **Settings → Community plugins**. Existing users keep their plugin ID and folder.
+2. Install the companion **稿舟 Bridge** extension. In Chrome or Edge, open the extensions page, enable Developer mode and choose **Load unpacked**. Select the extracted `bridge` folder and keep it in place. If you installed the Obsidian plugin separately, get the [extension only](https://gaozhou-809.pages.dev/gaozhou-bridge-0.7.1.zip).
 3. Click the plugin address in the Obsidian status bar to copy the pairing token. Paste it into the extension and pair with the current vault. Sign in to your target sites in the same browser profile.
 4. Open a note, click the sailboat icon, select one platform and fill the draft. Check all text and images before publishing. Try [this example](brand/example.md).
 
 The extension is required for browser filling. You can still copy a draft or export styled WeChat HTML without the extension. The plugin also includes an optional local archive workflow.
 
-## New in 0.7.0
+## Saving drafts in 0.7.1
 
-Preview individual drafts, check image order, and review the character count before filling. The action bar stays in place when you scroll. Updated layouts cover WeChat, Xiaohongshu, Weibo and X. For WeChat, a single local PNG, JPEG or WebP image on its own line at the end of the note can be attached to the article. Check the cover and summary separately. [Release notes and upgrade instructions](CHANGELOG.md).
+Update **both** the [desktop plugin](https://community.obsidian.md/plugins/luo-publish) and [Gaozhou Bridge](https://gaozhou-809.pages.dev/gaozhou-bridge-0.7.1.zip). Replace the extension files in the folder Chrome or Edge already loads, then click **Reload** on the extensions page.
+
+In Publish Center, select a platform and leave **Save drafts** enabled to use these options.
+
+- **WeChat Official Accounts** · Gaozhou generates a landscape cover from the title, suggests a summary of up to 120 characters and tries to save the article. Edit either field in the sidebar or set `wechat_cover` and `wechat_summary` in your note. Review both cover crops. A single local PNG, JPEG or WebP on its own line at the end of the note can be included as the last illustration.
+- **X** · Gaozhou tries to save the post to Drafts. Check **Drafts → Unsent posts** before posting.
+- **Weibo and X** · Gaozhou keeps a copy of the text and images in the vault. Use **Restore to editor** to recover it. Weibo's quick composer may only offer a local copy.
+
+**已填入** means the content reached the editor. **已保存** means Gaozhou received a save confirmation from the platform. **本地已保存** marks a vault copy. If you see **待核对**, check the existing editor and draft list before retrying to avoid duplicates.
 
 ## Platforms and Optional Payments
 
@@ -28,9 +36,9 @@ Preview individual drafts, check image order, and review the character count bef
 ## Permissions and data
 
 - **Desktop Only.** Uses Node.js and Electron for loopback HTTP, file IO, cryptography, clipboard and opening the browser. No mobile support.
-- **Network use.** An authenticated local bridge listens on `127.0.0.1`, usually port 27125 with fallback ports. The extension contacts that bridge and the sites you select. On distribution, the selected content and attachments enter those platforms' editors, which may save drafts automatically. No notes are sent to a developer server.
+- **Network use.** An authenticated local bridge listens on `127.0.0.1`, usually port 27125 with fallback ports. The extension contacts that bridge and the sites you select. On distribution, the selected content and attachments enter those platforms' editors, where drafts may be saved. WeChat cover images may also enter the account’s media library. No notes are sent to a developer server.
 - **Optional services.** No default subscription endpoint is configured. Self-hosted activation and refresh send a license key and device hash to the endpoint you set. Rule synchronization uses a signed token. The public client contains no payment service or credentials. A self-hosted deployment needs a matching verification key at build time. The product website on Cloudflare Pages and GitHub are opened only on request.
-- **File access.** The plugin reads notes and local attachments and writes drafts and status files inside your vault. It stores a temporary `push-queue.json` in the plugin data folder, local settings and a pairing secret. It does not require access to files outside the vault. The browser loads its extension from the directory you choose.
+- **File access.** The plugin reads notes and local attachments and writes drafts and status files inside your vault. If you sync this vault, local draft copies may also sync. It stores a temporary `push-queue.json` in the plugin data folder, local settings and a pairing secret. It does not require access to files outside the vault. The browser loads its extension from the directory you choose.
 - **Auto-publish** is disabled by default. For supported platforms it requires explicit setup and a confirmation step. Publishing can be irreversible.
 - No client telemetry. See the [privacy notice](docs/privacy-policy.md) for storage details. Never share pairing tokens or licensing credentials in issues.
 

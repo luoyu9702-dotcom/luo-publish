@@ -1,3 +1,4 @@
+import {finishDraft} from "./fillers/save-draft";
 import { executeDriverFill } from "./drivers/registry";
 import { publishTab } from "./fillers/publish";
 import type { FillResult } from "./fillers/types";
@@ -145,6 +146,7 @@ async function fillFromPending(): Promise<unknown> {
       platform: item.platform,
       stage,
       ok,
+      ...(ok && stage === "fill" && fill.ok && fill.saved ? {saved:true} : {}),
       ...(ok ? {} : { reason: reason ?? "处理失败" }),
     });
     reports.push(
@@ -164,10 +166,20 @@ async function fillPendingItem(
   const payload = {
     title: item.title,
     markdown: item.markdown,
+    ...(!item.autoPublish && (item.persist || item.cover) ? {persist:!!item.persist, ...(item.summary?{summary:item.summary}:{}), ...(item.cover?{cover:item.cover}:{})} : {}),
     ...(item.html ? { html: item.html } : {}),
     ...(item.images ? { images: item.images } : {}),
   };
-  return executeDriverFill(item.platform, payload, reuseEditor, cachedRules);
+  const result = await executeDriverFill(item.platform, payload, reuseEditor && !payload.persist, cachedRules);
+  if (!result.ok || (!payload.persist && !payload.cover) || result.tabId === undefined || !["wechat","x","weibo"].includes(item.platform)) return result;
+  try {
+    const [receipt] = await chrome.scripting.executeScript({
+      target:{tabId:result.tabId}, world:"MAIN", func:finishDraft, args:[{...payload,platform:item.platform}],
+    });
+    if (receipt?.result) return { platform:item.platform, tabId:result.tabId, ...receipt.result };
+  } catch { /* The page may have navigated after saving. Never retry a write. */ }
+  return {platform:item.platform,ok:false as const,reason:"保存回执未收到，请核对草稿箱，勿重复分发"};
+
 }
 
 async function state(): Promise<unknown> {

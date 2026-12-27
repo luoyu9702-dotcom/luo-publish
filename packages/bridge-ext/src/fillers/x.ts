@@ -1,3 +1,4 @@
+import { ensureDesktopEditor } from "../drivers/desktop-window";
 import { injectFill } from "./inject";
 import { uploadImages } from "./images";
 import type { FillPayload, FillResult } from "./types";
@@ -96,6 +97,8 @@ export function applyXDraft(payload: FillPayload, root: ParentNode = document): 
 }
 
 export async function openXEditorTab(tabs: EditorTabs, reuse = true): Promise<number> {
+  const desktop = await ensureDesktopEditor(X_COMPOSE_URL);
+  if (desktop !== undefined) return desktop;
   if (reuse) {
     const existing = await tabs.query({ url: ["https://x.com/compose/*", "https://twitter.com/compose/*"] });
     const found = existing.find((tab) => tab.id !== undefined && !!tab.url && isXComposeUrl(tab.url));

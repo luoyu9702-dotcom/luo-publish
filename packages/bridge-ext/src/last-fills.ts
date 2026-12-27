@@ -18,13 +18,14 @@ export const PLATFORM_ROWS = [
 export type LastFillRecord = {
   ok: boolean;
   reason?: string;
+  saved?: boolean;
   at: string;
   stage?: "fill" | "publish";
 };
 
 export function fillStatusText(label: string, record: LastFillRecord | undefined): string {
   if (!record) return `${label}：尚未填写`;
-  if (record.ok) return record.stage === "publish" ? `${label}：已发布` : `${label}：已填入`;
+  if (record.ok) return record.stage === "publish" ? `${label}：已发布` : record.saved ? `${label}：已保存` : `${label}：已填入`;
   if (/请先登录|未检测到公众号后台会话/.test(record.reason ?? "")) return label + "：待登录 · " + record.reason;
   if (/读回|勿重复分发|已停止写入|防止覆盖/.test(record.reason ?? "")) return label + "：待核对 · " + record.reason;
   return `${label}：失败：${record.reason ?? "未知原因"}`;
@@ -38,6 +39,7 @@ export function isLastFills(value: unknown): value is Record<string, LastFillRec
     return (
       typeof record.ok === "boolean" &&
       typeof record.at === "string" &&
+      (record.saved === undefined || (record.saved === true && record.ok && record.stage !== "publish")) &&
       (record.reason === undefined || typeof record.reason === "string") &&
       (record.stage === undefined || record.stage === "fill" || record.stage === "publish")
     );
@@ -52,6 +54,7 @@ export function mergeLastFills(
   const next = { ...prev };
   for (const fill of fills) {
     const record: LastFillRecord = fill.ok ? { ok: true, at } : { ok: false, reason: fill.reason, at };
+    if (fill.ok && fill.saved) record.saved = true;
     if (fill.stage) record.stage = fill.stage;
     next[fill.platform] = record;
   }

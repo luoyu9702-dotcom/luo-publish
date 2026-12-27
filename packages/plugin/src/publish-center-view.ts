@@ -1,3 +1,6 @@
+import { wechatFields, titleCover } from "./draft-tools";
+import { attachImages } from "./images";
+import { restoreDraft, type PushDraftExtras } from "./status";
 import { BOAT_ICON, brandLine } from "./brand";
 import { ItemView, Notice, normalizePath, type TFile, type WorkspaceLeaf } from "obsidian";
 import { currentLocale, tr } from "./i18n";
@@ -42,6 +45,9 @@ export class PublishCenterView extends ItemView {
   private xhsTheme: XhsCardThemeId = "minimal-light";
   private wechatTheme: WechatThemeId = "clean-classic";
   private busy = false;
+  private digest?: string;
+  private coverPath?: string;
+  private persist = true;
   private selectionSource = "";
 
   constructor(
@@ -140,6 +146,8 @@ export class PublishCenterView extends ItemView {
     if(!shell.isConnected)return;
     if (this.selectionSource !== file.path) {
       this.selectionSource = file.path;
+      this.digest=undefined;
+      this.coverPath=undefined;
       this.selected = new Set(FREE_PLATFORMS.filter(p => !statusMap[p] || statusMap[p] === "generated"));
     }
 
@@ -192,6 +200,23 @@ export class PublishCenterView extends ItemView {
         row.createSpan({
           cls: `luo-publish-status-pill is-${state}`,
           text: DRAFT_STATE_LABELS[state] ?? state,
+        });
+      }
+      const id = meta.id;
+      if((id==="x"||id==="weibo") && !locked && slug && this.app.vault.getAbstractFileByPath(normalizePath(ws.outboxDir+"/"+slug+"/"+id+".saved.json"))){
+        const line=platSection.createDiv({cls:"gz-saved-copy"});
+        line.createSpan({text:tr(meta.label+" · 本地已保存",meta.labelEn+" · Local copy")});
+        const recover=line.createEl("button",{text:tr("恢复到编辑器","Restore to editor"),cls:"gz-link"});
+        recover.disabled=this.busy || state==="queued";
+        recover.addEventListener("click",()=>{
+          if (this.busy) return;
+          this.busy=true;
+          recover.disabled=true;
+          void this.deps.endpoint().then(async endpoint=>{
+            if(!endpoint)throw Error("本地桥未启动");
+            await restoreDraft(this.app.vault,slug,id,endpoint,ws.outboxDir);
+            new Notice(tr("已入队恢复，仅填稿","Restoring to editor"));
+          }).catch((error:unknown)=>new Notice(String(error))).finally(()=>{this.busy=false;void this.render()});
         });
       }
       if (errorMap[meta.id]) {
@@ -289,6 +314,28 @@ export class PublishCenterView extends ItemView {
       this.wechatTheme = wxSelect.value as WechatThemeId;
       void this.render();
     });
+    if(this.selected.has("wechat")){
+      const fields=wechatFields(markdown,humanTitle(markdown,file.basename));
+      const opts=wxSection.createDiv({cls:"gz-draft-fields"});
+      const label=opts.createEl("label",{text:tr("分享摘要","Summary")});
+      const summary=label.createEl("textarea");
+      summary.maxLength=120;
+      summary.rows=3;
+      summary.value=this.digest??fields.summary;
+      const counter=opts.createEl("small",{text:summary.value.length+"/120"});
+      summary.addEventListener("input",()=>{this.digest=summary.value;counter.setText(summary.value.length+"/120")});
+      const cover=opts.createEl("label",{text:tr("封面 · 2.35:1","Cover · 2.35:1")}).createEl("input",{type:"text"});
+      cover.placeholder=tr("留空按标题生成，或填写库内图片路径","Auto from title or vault image path");
+      cover.value=this.coverPath??fields.cover;
+      cover.addEventListener("input",()=>{this.coverPath=cover.value});
+    }
+    if([...this.selected].some(p=>["wechat","weibo","x"].includes(p))){
+      const opt=wxSection.createEl("label",{cls:"gz-save-option"});
+      const persist=opt.createEl("input",{type:"checkbox"});
+      persist.checked=this.persist;
+      persist.addEventListener("change",()=>{this.persist=persist.checked});
+      opt.createSpan({text:tr("保存草稿（公众号、X 尝试存至平台，微博、X 保留库内图文副本）","Save drafts · WeChat and X on platform if available, Weibo and X in vault")});
+    }
     const copyWxBtn = wxSection.createEl("button", {
       text: tr("复制公众号排版 HTML", "Copy styled WeChat HTML"),
     });
@@ -339,7 +386,7 @@ export class PublishCenterView extends ItemView {
     // Action bar
     const actions = shell.createDiv({ cls: "luo-publish-actions gz-dock" });
     const chosen = [...this.selected].map(p => currentLocale() === "en" ? platformMeta(p).labelEn : platformMeta(p).label);
-    const again = [...this.selected].some(p => ["queued", "filled", "published", "needs_review"].includes(statusMap[p] ?? ""));
+    const again = [...this.selected].some(p => ["queued", "filled", "saved", "published", "needs_review"].includes(statusMap[p] ?? ""));
     actions.createDiv({ cls: "luo-publish-targets", text: chosen.length
       ? tr("本次填入 · " + chosen.join("、"), "Targets · " + chosen.join(", "))
       : tr("请勾选本次平台", "Select targets") });
@@ -462,9 +509,17 @@ export class PublishCenterView extends ItemView {
     let queued = 0;
     for (const platform of platforms) {
       try {
-        const extras: { html?: string; generatedImages?: Awaited<ReturnType<typeof rasterizeCardsToPushImages>> } = {};
+        const extras: PushDraftExtras = {persist:this.persist};
         if (platform === "wechat") {
           extras.html = renderWechatHtml(markdown, this.wechatTheme, title);
+          const fields = wechatFields(markdown,title);
+          extras.summary = this.digest?.trim() || fields.summary;
+          const cover=(this.coverPath??fields.cover).trim();
+          if(cover){
+            const image=await attachImages(this.app.vault,[cover],file.parent?.path??"",1);
+            if(!image.images[0]||!/^image\/(jpeg|png|webp)$/.test(image.images[0].mime)) throw Error("封面未找到或格式不支持，请选择库内 JPG、PNG 或 WebP");
+            extras.cover=image.images[0];
+          } else extras.cover=titleCover(this.contentEl.ownerDocument,title);
         }
         if (platform === "xiaohongshu" && this.autoXhsCards) {
           const maxCards = platformMeta("xiaohongshu").maxImages;

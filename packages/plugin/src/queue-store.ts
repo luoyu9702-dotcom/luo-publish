@@ -8,6 +8,9 @@ export type QueueItem = {
   markdown: string;
   html?: string;
   images?: PushImage[];
+  persist?: boolean;
+  summary?: string;
+  cover?: PushImage;
   slug?: string;
   autoPublish?: boolean;
   enqueuedAt: string;
@@ -58,6 +61,18 @@ function parseItem(value: unknown): QueueItem | null {
   if (record.images !== undefined) {
     if (!Array.isArray(record.images) || !record.images.every(isPushImage)) return null;
     item.images = record.images;
+  }
+  if (record.persist !== undefined) {
+    if (typeof record.persist !== "boolean" || (record.persist && record.autoPublish)) return null;
+    item.persist = record.persist;
+  }
+  if (record.summary !== undefined) {
+    if (record.platform !== "wechat" || typeof record.summary !== "string" || record.summary.length > 120) return null;
+    item.summary = record.summary;
+  }
+  if (record.cover !== undefined) {
+    if (record.platform !== "wechat" || !isPushImage(record.cover)) return null;
+    item.cover = record.cover;
   }
   if (record.slug !== undefined) {
     if (!isSlug(record.slug)) return null;

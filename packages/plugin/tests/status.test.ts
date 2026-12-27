@@ -4,6 +4,7 @@ import { startBridge, type BridgeHandle } from "../src/bridge-server";
 import { registerStatusCommands } from "../src/commands";
 import { buildOutbox, initialStatus, writeOutbox } from "../src/outbox";
 import {
+  restoreDraft,
   applyFillReport,
   draftToPush,
   listOutboxSlugs,
@@ -144,6 +145,25 @@ describe("outbox status", () => {
   });
 });
 
+it.each(["x","weibo"] as const)("restores %s with original image bytes after source changes via the real bridge",async platform=>{
+  const handle=await startBridge("test-local");
+  handles.push(handle);
+  const {files,vault}=fakeVault();
+  const endpoint={token:"test-local",port:handle.port};
+  const read=async()=> (await (await fetch("http://127.0.0.1:"+handle.port+"/pending",{headers:{"x-luo-token":endpoint.token}})).json()).items[0];
+  await writeOutbox(vault,"demo","hello","title",undefined,{},"raw/outbox",[platform]);
+  const images=[{name:"card.png",mime:"image/png",data:"YQ=="}];
+  await pushDraft(vault,"demo",platform,endpoint,false,undefined,"raw/outbox",{generatedImages:images,persist:true});
+  const first=await read();
+  expect(first).toMatchObject({platform,persist:true,images});
+  await applyFillReport(vault,{slug:"demo",platform,stage:"fill",ok:true});
+  files.set("raw/outbox/demo/"+platform+".md",{kind:"file",text:"changed"});
+  await restoreDraft(vault,"demo",platform,endpoint,"raw/outbox");
+  const restored=await read();
+  expect(restored).toMatchObject({title:first.title,markdown:first.markdown,images});
+  expect(restored.autoPublish).toBeUndefined();
+  expect(restored.persist).toBeUndefined();
+});
 describe("draft status enum", () => {
   it("accepts generated, queued, filled, published, and failed", () => {
     expect(
@@ -216,6 +236,15 @@ describe("status commands", () => {
 });
 
 describe("fill reports", () => {
+  it("requires a verified native save for saved status",async()=>{
+    const {vault}=fakeVault();
+    await writeOutbox(vault,"demo","hello","标题");
+    const report={slug:"demo",platform:"x",stage:"fill",ok:true} as const;
+    expect((await applyFillReport(vault,report)).x).toBe("filled");
+    expect((await applyFillReport(vault,{...report,saved:true})).x).toBe("saved");
+    expect((await readStatus(vault,"demo")).x).toBe("saved");
+    expect((await applyFillReport(vault,{...report,ok:false,reason:"未确认保存，勿重复分发"})).x).toBe("needs_review");
+  });
   it("writes filled, failed, and published from extension reports", async () => {
     const { files, vault } = fakeVault();
     await writeOutbox(vault, "demo", "hello", "标题");
