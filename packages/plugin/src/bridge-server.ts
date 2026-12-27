@@ -192,7 +192,7 @@ export function validatePush(input: {
     if (!Array.isArray(body.images) || !body.images.every(isPushImage)) {
       return { ok: false, error: "invalid body" };
     }
-    item.images = body.images as PushImage[];
+    item.images = body.images;
   }
   if (body.persist !== undefined) {
     if (typeof body.persist !== "boolean" || (body.persist && (body.autoPublish || !["wechat","weibo","x"].includes(platform)))) return {ok:false,error:"invalid body"};

@@ -1,3 +1,4 @@
+import { coverFont, layoutCoverTitle } from "./cover-title";
 import { frontmatterValue, sanitizePublishBody } from "./publish-body";
 import type { PushItem } from "./bridge-server";
 import type { PushImage } from "./images";
@@ -19,7 +20,8 @@ export function wechatFields(source: string, title: string) {
 
 // A dedicated landscape cover. Never reuse the vertical illustration as a crop.
 export function titleCover(doc:Document,title:string):PushImage {
-  const canvas=doc.createElement("canvas");
+  // Keep the off-screen canvas in the view's document, including pop-out windows.
+  const canvas = doc.adoptNode(createEl("canvas"));
   canvas.width=1410;
   canvas.height=600;
   const ctx=canvas.getContext("2d");
@@ -36,21 +38,11 @@ export function titleCover(doc:Document,title:string):PushImage {
   polygon("#fff7df",[[970,380],[1345,330],[1280,401],[1060,429]]);
   ctx.fillStyle="#96e7ce";ctx.font='bold 31px "Microsoft YaHei", sans-serif';
   ctx.fillText("稿舟   /   GAOZHOU",90,112);
-  const lines:string[]=[];
-  for(let size=92;size>=40;size-=4){
-    ctx.font='bold '+size+'px "Microsoft YaHei", sans-serif';
-    lines.length=0;
-    let line="";
-    for(const ch of title.trim()){
-      if(ctx.measureText(line+ch).width>852 && line){lines.push(line);line="";}
-      line+=ch;
-    }
-    if(line)lines.push(line);
-    if(lines.length<=3||size===40)break;
-  }
-  ctx.fillStyle="#fffdf2";
-  const gap=Math.min(112,320/Math.max(1,lines.length));
-  lines.forEach((line,i)=>ctx.fillText(line,88,335+(i-(lines.length-1)/2)*gap,850));
+  const { lines, size } = layoutCoverTitle(ctx, title);
+  ctx.font = coverFont(size);
+  ctx.fillStyle = "#fffdf2";
+  const gap = Math.min(112, Math.round(size * 1.23));
+  lines.forEach((line, i) => ctx.fillText(line, 88, 335 + (i - (lines.length - 1) / 2) * gap, 850));
   return {name:"gaozhou-cover.jpg",mime:"image/jpeg",data:canvas.toDataURL("image/jpeg",0.94).split(",")[1]!};
 }
 

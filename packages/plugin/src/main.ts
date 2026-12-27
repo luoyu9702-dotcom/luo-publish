@@ -40,7 +40,7 @@ type ElectronDesktopModule = {
  */
 declare function require(id:"electron"):ElectronDesktopModule;
 function loadElectronDesktop(): ElectronDesktopModule {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Load the desktop shell only when the browser API is unavailable.
+  // Load the desktop shell only when the browser API is unavailable.
   return require("electron");
 }
 

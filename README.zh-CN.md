@@ -4,9 +4,19 @@
 
 [官网](https://gaozhou-809.pages.dev/) · [60 秒安装演示](https://gaozhou-809.pages.dev/install.mp4) · [安装指南](docs/install.md) · [隐私说明](docs/privacy-policy.md) · [English](README.md)
 
-## 0.7.1 新功能
+## 0.7.2 · 让中文标题在合适的地方换行
 
-在发布中心勾选目标平台，保持「保存草稿」开启。升级时请同时更新 [Gaozhou Publish 桌面插件](https://community.obsidian.md/plugins/luo-publish)和[稿舟 Bridge 扩展](https://gaozhou-809.pages.dev/gaozhou-bridge-0.7.1.zip)，并在扩展管理页重新加载。
+在发布中心选择「微信公众号」，留空封面路径，稿舟会从标题生成 2.35:1 横版封面。填写 `wechat_cover` 或选择自己的封面时，稿舟沿用指定图片。发布前请检查横版与方形裁剪预览。
+
+![稿舟自动封面示例，第一行写完一篇周报，第二行直接排成四张图](brand/cover-072.jpg)
+
+- 公众号自动封面先找中文词语、标点和空格，再按实际字体宽度选择换行位置，减少末行落单的字。
+- 短标题保留大字号，长标题优先排成两到三行。英文单词、版本号、百分数和组合表情会尽量排在一起。
+- 修正 0.7.1 审核反馈涉及的摘要框赋值、图片类型检查和离屏画布创建。保留图片校验及分离窗口支持。
+
+## 保存和恢复草稿
+
+在发布中心勾选目标平台，保持「保存草稿」开启。升级时请同时更新 [Gaozhou Publish 桌面插件](https://community.obsidian.md/plugins/luo-publish)和[稿舟 Bridge 扩展](https://gaozhou-809.pages.dev/gaozhou-bridge-0.7.2.zip)，并在扩展管理页重新加载。
 
 - **微信公众号** · 按标题生成 2.35:1 横版封面，从正文提取最多 120 字的摘要。可在侧栏修改，也可以在笔记属性中填写 `wechat_cover` 和 `wechat_summary`。稿舟会尝试上传封面、确认裁剪并保存到公众号草稿箱。发布前检查横版与方形预览。
 - **X** · 尝试保存到平台草稿箱，可在「Drafts → Unsent posts」检查。
@@ -29,7 +39,7 @@
 
 ## 开始使用
 
-下载[完整包](https://gaozhou-809.pages.dev/gaozhou-0.7.1.zip)，按照[步骤](docs/install.md)安装并完成配对。打开[示例笔记](brand/example.md)，点击侧栏帆船图标，先选一个平台尝试。不要公开配对令牌或授权密钥。
+下载[完整包](https://gaozhou-809.pages.dev/gaozhou-0.7.2.zip)，按照[步骤](docs/install.md)安装并完成配对。打开[示例笔记](brand/example.md)，点击侧栏帆船图标，先选一个平台尝试。不要公开配对令牌或授权密钥。
 
 本地草稿桥只监听 127.0.0.1。公测版不默认连接授权服务。自行配置授权服务后，激活与刷新会发送密钥和设备哈希，规则同步使用签名票据。插件不会向授权服务发送笔记或图片。
 

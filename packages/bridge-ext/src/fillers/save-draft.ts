@@ -79,9 +79,10 @@ export async function finishDraft(data:FillPayload & {platform:string}): Promise
   if(summary){
     if(!digest || (digest.value.trim() && digest.value.trim()!==summary))return review("公众号摘要非空或输入框不可用");
     if(!digest.value.trim()){
-      const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")?.set;
-      if(!setter)return review("无法写入摘要");
-      digest.focus();setter.call(digest,summary);
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+      if (!descriptor?.set) return review("无法写入摘要");
+      digest.focus();
+      descriptor.set.call(digest, summary);
       digest.dispatchEvent(new Event("input",{bubbles:true}));
       digest.dispatchEvent(new Event("change",{bubbles:true}));
       digest.blur();
